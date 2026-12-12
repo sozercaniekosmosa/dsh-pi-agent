@@ -1,0 +1,730 @@
+/**
+ * PiAgent — the `Agent` DSH drives while the Pi child process owns the loop.
+ *
+ * Pi streams events over the RPC protocol (see `rpc-client.ts`); this class
+ * translates them into the durable DSH session log (`turn/*`, `step/*`,
+ * `user/message`, `assistant/message`, `tool/call`, `tool/result`) and into
+ * the live agent events the frontend renders (`agent/status`,
+ * `agent/assistant-stream`, `agent/inbox/*`).
+ *
+ * DSH 0.2.x contract notes:
+ *  - an assistant settlement embeds its exact provider stream
+ *    (`AssistantStreamRecord[]`); incremental output is published live through
+ *    `agent/assistant-stream` frames instead of durable `assistant/chunk`
+ *    events;
+ *  - the agent owns an `Inbox` (durable `agent/inbox/spliced` splices) and a
+ *    `Model` facade, both driver-provided;
+ *  - the agent's scope key is the agent object itself.
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
+import {
+  agentEvents,
+  type Agent,
+  type AgentEventDispatch,
+  type AgentOptions,
+  type AgentStatus,
+  type Inbox as InboxContract,
+  type InboxState,
+  type InboxTarget,
+  type Model,
+  type ModelSelection,
+  type CancelOptions,
+  type AssistantStreamFrame,
+} from '@deepseek-ai/dsh-agent'
+import {
+  AssistantStreamAccumulator,
+  LlmAttemptId,
+  ToolCallId,
+  createAssistantMessage,
+  createToolResultMessage,
+  type AssistantStreamRecord,
+  type ContentBlock,
+  type MessageId,
+  type StreamChunk,
+  type TokenUsage,
+  type UserMessage,
+} from '@deepseek-ai/dsh-llm'
+import type {
+  AgentCancelCause,
+  Session,
+  SessionId,
+  SessionSeq,
+  TurnEndReason,
+} from '@deepseek-ai/dsh-session'
+import { PiRpcClient, type PiEvent } from './rpc-client.ts'
+
+export interface PiAgentOptions {
+  /** Base context whose dependency API the agent's own scope inherits. */
+  ctx: Context
+  session: Session
+  agentOptions: AgentOptions
+  rpc: PiRpcClient
+  /** Working directory reported on the session header. */
+  cwd: string
+}
+
+/** One pending-message list plus its durable splice bookkeeping. */
+interface InboxLocation {
+  target: InboxTarget
+  index: number
+}
+
+/**
+ * Driver-owned inbox for the Pi loop.
+ *
+ * DSH 0.2.x has no reusable Inbox implementation in `dsh-agent` — the durable
+ * one lives in `dsh-agent-loop` and is not exported. This is the same protocol
+ * the default loop speaks: every mutation is a durable
+ * `agent/inbox/spliced` event (so the `inbox` session projection and the
+ * frontend's pending-message view stay correct) mirrored into local state.
+ */
+class PiInbox implements InboxContract {
+  private state: { 'next-turn': UserMessage[]; 'next-step': UserMessage[] } = {
+    'next-turn': [],
+    'next-step': [],
+  }
+
+  constructor(
+    private readonly session: Session,
+    private readonly dispatch: AgentEventDispatch,
+  ) {}
+
+  get nextTurn(): readonly UserMessage[] {
+    return this.state['next-turn']
+  }
+
+  get nextStep(): readonly UserMessage[] {
+    return this.state['next-step']
+  }
+
+  clear(): void {
+    this.splice('next-step', 0, this.nextStep.length, [])
+    this.splice('next-turn', 0, this.nextTurn.length, [])
+  }
+
+  append(target: InboxTarget, message: UserMessage): void {
+    this.splice(target, this.state[target].length, 0, [message])
+  }
+
+  prepend(target: InboxTarget, message: UserMessage): void {
+    this.splice(target, 0, 0, [message])
+  }
+
+  replace(messageId: MessageId, newMessage: UserMessage): boolean {
+    const location = this.locate(messageId)
+    if (location === undefined) return false
+    this.splice(location.target, location.index, 1, [newMessage])
+    return true
+  }
+
+  remove(messageId: MessageId): boolean {
+    const location = this.locate(messageId)
+    if (location === undefined) return false
+    this.splice(location.target, location.index, 1, [])
+    return true
+  }
+
+  splice(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[] {
+    return this.mutate(target, start, deleteCount, inserted, true)
+  }
+
+  /**
+   * Remove and return the batch one step proposes: pending next-step input
+   * followed by the queued turn. Claiming never reports the messages as
+   * discarded — they are entering a turn, which the `claimed` event announces.
+   */
+  claim(target: InboxTarget, turn: number): UserMessage[] {
+    const claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
+    if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+    for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
+    return claimed
+  }
+
+  private locate(messageId: MessageId): InboxLocation | undefined {
+    for (const target of ['next-turn', 'next-step'] as const) {
+      const index = this.state[target].findIndex((message) => message.id === messageId)
+      if (index >= 0) return { target, index }
+    }
+    return undefined
+  }
+
+  private mutate(
+    target: InboxTarget,
+    start: number,
+    deleteCount: number,
+    inserted: UserMessage[],
+    discardRemoved: boolean,
+  ): UserMessage[] {
+    const inbox = this.state[target]
+    const offset = Number.isNaN(Math.trunc(start)) ? 0 : Math.trunc(start)
+    const actualStart = offset < 0 ? Math.max(inbox.length + offset, 0) : Math.min(offset, inbox.length)
+    const truncatedDelete = Number.isNaN(Math.trunc(deleteCount)) ? 0 : Math.trunc(deleteCount)
+    const actualDeleteCount = Math.min(Math.max(truncatedDelete, 0), inbox.length - actualStart)
+    if (actualDeleteCount === 0 && inserted.length === 0) return []
+
+    const candidate = inbox.toSpliced(actualStart, actualDeleteCount, ...inserted)
+    const ids = new Set<string>()
+    for (const message of target === 'next-turn' ? [...candidate, ...this.state['next-step']] : [...this.state['next-turn'], ...candidate]) {
+      if (ids.has(message.id)) throw new Error(`message "${message.id}" is already pending`)
+      ids.add(message.id)
+    }
+
+    const splice = {
+      target,
+      start: actualStart,
+      ...actualDeleteCount === 0 ? {} : { removedCount: actualDeleteCount },
+      inserted,
+      ...discardRemoved && actualDeleteCount > 0 ? { outcome: 'canceled' as const } : {},
+    }
+    const removed = inbox.slice(actualStart, actualStart + actualDeleteCount)
+    // The agent may accept input before it is published into the store (the
+    // factory's setup window); an unannounced session rejects appends, and the
+    // queue still has to work, so the durable record is best-effort here.
+    try {
+      this.session.append('agent/inbox/spliced', splice)
+    } catch {
+      /* not published yet (or persistence refused the splice) — keep in memory */
+    }
+    this.state = target === 'next-turn'
+      ? { 'next-turn': candidate, 'next-step': this.state['next-step'] }
+      : { 'next-turn': this.state['next-turn'], 'next-step': candidate }
+
+    if (discardRemoved) {
+      for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
+    }
+    for (const message of inserted) this.dispatch.emit('agent/inbox/inserted', { message })
+    return removed
+  }
+}
+
+/** Extract the text payload of a DSH UserMessage for the Pi prompt command. */
+function extractDshText(message: UserMessage): string {
+  return message.content
+    .map((block) => (block.type === 'text' ? block.text : ''))
+    .join('\n')
+}
+
+/**
+ * One Pi run folded into a compact durable stream plus the live frames the
+ * frontend renders while the run is in flight.
+ */
+class PiStreamAttempt {
+  private readonly accumulator = new AssistantStreamAccumulator()
+  private index = 0
+  private terminal = false
+  readonly attemptId: LlmAttemptId
+
+  constructor(
+    private readonly counter: number,
+    private readonly nextRevision: () => number,
+    private readonly turn: number,
+    private readonly step: number,
+    private readonly emit: (frame: AssistantStreamFrame) => void,
+  ) {
+    this.attemptId = LlmAttemptId(`pi:${String(counter)}`)
+  }
+
+  start(): void {
+    this.emit({
+      type: 'start',
+      attemptId: this.attemptId,
+      revision: this.nextRevision(),
+      turn: this.turn,
+      step: this.step,
+    })
+  }
+
+  push(chunk: StreamChunk): void {
+    const timed = this.accumulator.push({ time: Date.now(), chunk })
+    this.emit({
+      type: 'chunk',
+      attemptId: this.attemptId,
+      revision: this.nextRevision(),
+      index: this.index++,
+      time: timed.time,
+      chunk: timed.chunk,
+    })
+  }
+
+  settle(eventType: 'assistant/message' | 'assistant/attempt', append: () => SessionSeq): void {
+    let seq: SessionSeq
+    try {
+      seq = append()
+    } catch (error: unknown) {
+      this.abandon()
+      throw error
+    }
+    this.terminal = true
+    this.emit({
+      type: 'end',
+      attemptId: this.attemptId,
+      revision: this.nextRevision(),
+      index: this.index,
+      outcome: { kind: 'committed', eventType, seq },
+    })
+  }
+
+  abandon(): void {
+    if (this.terminal) return
+    this.terminal = true
+    this.emit({
+      type: 'end',
+      attemptId: this.attemptId,
+      revision: this.nextRevision(),
+      index: this.index,
+      outcome: { kind: 'abandoned' },
+    })
+  }
+
+  get stream(): AssistantStreamRecord[] {
+    return [...this.accumulator.snapshot()]
+  }
+}
+
+export class PiAgent implements Agent {
+  readonly id: SessionId
+  readonly options: AgentOptions
+  readonly session: Session
+  readonly inbox: PiInbox
+  readonly ctx: Context
+  readonly model: Model
+
+  private readonly rpc: PiRpcClient
+  private readonly cwd: string
+  private readonly scope: Scope
+  private readonly dispatch: AgentEventDispatch
+  private readonly disposeScope: () => Promise<void> | void
+  private readonly unwatch: () => void
+
+  private _status: AgentStatus = 'idle'
+  private pendingIdle: (() => void)[] = []
+  private driver: Promise<void> | null = null
+  private turn = 0
+  private step = 0
+  private stepOpen = false
+  private firstAssistant = true
+  private aborted = false
+  private settleResolvers: (() => void)[] = []
+  private readonly toolCallSeqs = new Map<string, SessionSeq>()
+  private currentProvider = ''
+  private currentModel = ''
+  private selection: Readonly<ModelSelection> | undefined
+  private attemptCounter = 0
+  private streamRevision = 0
+  private attempt: PiStreamAttempt | null = null
+
+  constructor(options: PiAgentOptions) {
+    this.rpc = options.rpc
+    this.cwd = options.cwd
+    this.id = options.session.id
+    this.options = options.agentOptions
+    this.session = options.session
+    // DSH 0.2.x contract: each Agent owns a scope keyed by ITSELF, and its ctx
+    // shadows the inherited dependency API with agent-local registrations.
+    this.scope = createScope(options.ctx, this)
+    this.ctx = this.scope.ctx
+    this.disposeScope = () => void this.scope.dispose()
+    this.dispatch = agentEvents(options.ctx, this)
+    this.inbox = new PiInbox(this.session, this.dispatch)
+    if (this.options.provider !== undefined && this.options.model !== undefined) {
+      this.selection = { provider: this.options.provider, model: this.options.model }
+    }
+    this.model = {
+      current: () => this.selection,
+      select: (selection: Readonly<ModelSelection>) => {
+        this.selection = { ...selection }
+        void this.rpc
+          .send({ type: 'set_model', provider: selection.provider, modelId: selection.model })
+          .catch(() => undefined)
+      },
+    }
+    this.unwatch = this.rpc.onEvent((event) => this.onPiEvent(event))
+  }
+
+  get status(): AgentStatus {
+    return this._status
+  }
+
+  private setStatus(status: AgentStatus): void {
+    if (this._status === status) return
+    this._status = status
+    this.dispatch.emit('agent/status', { status })
+  }
+
+  // ---- Agent interface: message intake ----
+
+  send(message: UserMessage, target: InboxTarget, wakeup: boolean): void {
+    this.inbox.append(target, message)
+    if (wakeup) void this.drive()
+  }
+
+  followup(message: UserMessage): void {
+    this.inbox.append('next-turn', message)
+    void this.drive()
+  }
+
+  steer(message: UserMessage): void {
+    this.inbox.append('next-step', message)
+    // Pi supports interrupting a live run with its `steer` command; when idle
+    // the next prompt carries the message.
+    if (this.rpc.running && this._status === 'running') {
+      void this.rpc.send({ type: 'steer', message: extractDshText(message) }).catch(() => undefined)
+    } else {
+      void this.drive()
+    }
+  }
+
+  inject(message: UserMessage): void {
+    this.inbox.append('next-step', message)
+  }
+
+  cancel(cause: AgentCancelCause, options?: CancelOptions): void {
+    if (!options?.keepInbox) this.inbox.clear()
+    this.aborted = true
+    // Pi has one process-wide abort; the DSH cause is not carried across the
+    // process boundary (the turn/end event records it instead).
+    void this.rpc.abort().catch(() => undefined)
+    void cause
+  }
+
+  whenIdle(): Promise<void> {
+    if (this.driver === null) return Promise.resolve()
+    return this.driver.then(() => undefined)
+  }
+
+  runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController()
+    return task(controller.signal)
+  }
+
+  // ---- Driver ----
+
+  private drive(): void {
+    if (this.driver !== null) return
+    this.driver = this.runDriver().finally(() => {
+      this.driver = null
+      this.setStatus('idle')
+      const waiters = this.pendingIdle.splice(0)
+      for (const resolve of waiters) resolve()
+    })
+    void this.driver
+  }
+
+  private async runDriver(): Promise<void> {
+    while (!this.aborted) {
+      if (this.inbox.nextTurn.length === 0) break
+      this.turn += 1
+      await this.runTurn()
+    }
+    this.aborted = false
+  }
+
+  private async runTurn(): Promise<void> {
+    this.setStatus('running')
+    this.step = 0
+    this.firstAssistant = true
+    this.aborted = false
+    const turn = this.turn
+    let endReason: TurnEndReason = { kind: 'completed' }
+    try {
+      this.session.append('turn/start', { turn })
+      // One claim takes every pending next-step message plus the queued turn.
+      const claimed = this.inbox.claim('next-turn', turn)
+      const primary = claimed[claimed.length - 1]
+      if (primary === undefined) {
+        endReason = { kind: 'blocked' }
+        return
+      }
+      this.openStep()
+      this.session.append('user/message', primary, { surfaceOp: 'append' })
+      const steerText = claimed
+        .slice(0, -1)
+        .map((steered) => extractDshText(steered))
+        .filter((text) => text !== '')
+        .join('\n')
+      const promptText = steerText === '' ? extractDshText(primary) : `${extractDshText(primary)}\n${steerText}`
+      // Arm the settle wait BEFORE issuing the prompt: `agent_settled` can
+      // arrive before the prompt response envelope.
+      const settled = this.waitSettled()
+      await this.rpc.prompt(promptText)
+      await settled
+    } catch (error: unknown) {
+      endReason = this.aborted
+        ? { kind: 'aborted', reason: { kind: 'user' } }
+        : { kind: 'error', error: { message: String(error), code: 'UNKNOWN' } }
+    } finally {
+      this.closeStep()
+      try {
+        this.session.append('turn/end', { turn, reason: endReason })
+      } catch (error: unknown) {
+        this.dispatch.emit('agent/error', { turn, step: this.step, error })
+      }
+    }
+  }
+
+  private waitSettled(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.settleResolvers.push(resolve)
+    })
+  }
+
+  private openStep(): void {
+    if (this.stepOpen) return
+    this.step += 1
+    this.stepOpen = true
+    this.session.append('step/start', { turn: this.turn, step: this.step })
+  }
+
+  private closeStep(): void {
+    if (!this.stepOpen) return
+    this.stepOpen = false
+    this.session.append('step/end', { turn: this.turn, step: this.step })
+  }
+
+  /** One live model attempt per Pi assistant message; the frontend renders it. */
+  private openAttempt(): PiStreamAttempt {
+    this.attempt?.abandon()
+    const attempt = new PiStreamAttempt(
+      ++this.attemptCounter,
+      () => ++this.streamRevision,
+      this.turn,
+      this.step,
+      (frame) => {
+        this.dispatch.emit('agent/assistant-stream', { frame })
+      },
+    )
+    attempt.start()
+    this.attempt = attempt
+    return attempt
+  }
+
+  // ---- Pi event translation ----
+
+  private onPiEvent(event: PiEvent): void {
+    switch (event.type) {
+      case 'message_start': {
+        const message = event.message as { role?: string } | undefined
+        if (message?.role !== 'assistant') return
+        if (this.firstAssistant) {
+          this.firstAssistant = false
+          return
+        }
+        // A further assistant message means Pi looped through tools: close the
+        // previous step and open a fresh one.
+        this.closeStep()
+        this.openStep()
+        return
+      }
+      case 'message_update': {
+        const assistantEvent = event.assistantMessageEvent as
+          | { type: string; contentIndex?: number; delta?: string; text?: string; toolCall?: { id?: string; name?: string } }
+          | undefined
+        if (!assistantEvent) return
+        const index = assistantEvent.contentIndex ?? 0
+        this.openStep()
+        const attempt = this.attempt ?? this.openAttempt()
+        switch (assistantEvent.type) {
+          case 'text_delta': {
+            attempt.push({ type: 'text-delta', index, text: assistantEvent.delta ?? assistantEvent.text ?? '' })
+            return
+          }
+          case 'thinking_delta': {
+            attempt.push({ type: 'reasoning-delta', index, text: assistantEvent.delta ?? assistantEvent.text ?? '' })
+            return
+          }
+          case 'toolcall_delta': {
+            const tool = assistantEvent.toolCall
+            attempt.push({
+              type: 'tool-call-delta',
+              index,
+              id: ToolCallId(String(tool?.id ?? '')),
+              ...(tool?.name !== undefined ? { name: tool.name } : {}),
+              argumentsDelta: assistantEvent.delta ?? '',
+            })
+            return
+          }
+          default:
+            return
+        }
+      }
+      case 'message_end': {
+        const message = event.message as
+          | {
+            role?: string
+            content?: unknown
+            provider?: string
+            model?: string
+            stopReason?: string
+            usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number; reasoning?: number }
+          }
+          | undefined
+        if (message?.role !== 'assistant') return
+        const content = Array.isArray(message.content) ? message.content : []
+        const blocks = content.map(convertBlock).filter((block): block is ContentBlock => block !== undefined)
+        const attempt = this.attempt ?? this.openAttempt()
+        if (blocks.length === 0) {
+          attempt.abandon()
+          this.attempt = null
+          return
+        }
+        const sourceProvider = typeof message.provider === 'string' ? message.provider : this.options.provider ?? ''
+        const sourceModel = typeof message.model === 'string' ? message.model : this.options.model ?? ''
+        this.currentProvider = sourceProvider
+        this.currentModel = sourceModel
+        this.openStep()
+        const usage = toTokenUsage(message.usage)
+        if (usage !== undefined) attempt.push({ type: 'usage', usage })
+        attempt.settle('assistant/message', () =>
+          this.session.append(
+            'assistant/message',
+            {
+              turn: this.turn,
+              step: this.step,
+              message: createAssistantMessage({
+                content: blocks,
+                source: { provider: sourceProvider, model: sourceModel },
+              }),
+              ...usage === undefined ? {} : { usage },
+              ...this.aborted ? { interrupted: true as const } : {},
+              stream: attempt.stream,
+            },
+            { surfaceOp: 'append' },
+          ).seq)
+        this.attempt = null
+        return
+      }
+      case 'tool_execution_start': {
+        const start = event as { toolCallId?: unknown; toolName?: unknown; args?: unknown }
+        const callId = ToolCallId(String(start.toolCallId ?? ''))
+        const name = String(start.toolName ?? '')
+        const args = start.args
+        const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
+        const callEvent = this.session.append('tool/call', {
+          turn: this.turn,
+          step: this.step,
+          callId,
+          name,
+          arguments: argumentsText,
+        })
+        this.toolCallSeqs.set(String(callId), callEvent.seq)
+        return
+      }
+      case 'tool_execution_end': {
+        const end = event as { toolCallId?: unknown; toolName?: unknown; result?: unknown; isError?: boolean }
+        const callId = ToolCallId(String(end.toolCallId ?? ''))
+        const resultText = toolResultText(end.result)
+        const isError = end.isError === true
+        const message = createToolResultMessage({
+          callId,
+          content: [{ type: 'text', text: resultText }],
+          isError,
+        })
+        const callSeq = this.toolCallSeqs.get(String(callId))
+        this.session.append(
+          'tool/result',
+          { turn: this.turn, step: this.step, message },
+          { surfaceOp: 'append', ...(callSeq !== undefined ? { sourceEventSeqs: [callSeq] } : {}) },
+        )
+        return
+      }
+      case 'agent_settled':
+      case 'agent_end': {
+        // The run is finished; settle waiters in case either signal was missed.
+        const resolvers = this.settleResolvers.splice(0)
+        for (const resolve of resolvers) resolve()
+        return
+      }
+      default:
+        return
+    }
+  }
+
+  /** Tear down: stop Pi and unwind the scoped context. */
+  dispose(): void {
+    this.unwatch()
+    this.attempt?.abandon()
+    this.attempt = null
+    this.rpc.close()
+    void this.disposeScope()
+  }
+}
+
+/** Map a Pi usage record onto the DSH token-accounting shape. */
+function toTokenUsage(usage: {
+  input?: number
+  output?: number
+  cacheRead?: number
+  cacheWrite?: number
+  totalTokens?: number
+  reasoning?: number
+} | undefined): TokenUsage | undefined {
+  if (usage === undefined) return undefined
+  const inputTokens = Number.isFinite(usage.input) ? Number(usage.input) : 0
+  const outputTokens = Number.isFinite(usage.output) ? Number(usage.output) : 0
+  if (inputTokens === 0 && outputTokens === 0) return undefined
+  return {
+    inputTokens,
+    outputTokens,
+    ...Number.isFinite(usage.totalTokens) ? { totalTokens: Number(usage.totalTokens) } : {},
+    ...Number.isFinite(usage.cacheRead) ? { cacheReadTokens: Number(usage.cacheRead) } : {},
+    ...Number.isFinite(usage.cacheWrite) ? { cacheWriteTokens: Number(usage.cacheWrite) } : {},
+    ...Number.isFinite(usage.reasoning) ? { reasoningTokens: Number(usage.reasoning) } : {},
+  }
+}
+
+
+/** Flatten Pi's tool result into the model-facing text DSH stores. */
+function toolResultText(result: unknown): string {
+  if (typeof result === 'string') return result
+  if (result !== null && typeof result === 'object') {
+    const content = (result as { content?: unknown }).content
+    if (Array.isArray(content)) {
+      const text = content
+        .map((block) => (block !== null && typeof block === 'object' && (block as { type?: string }).type === 'text'
+          ? String((block as { text?: unknown }).text ?? '')
+          : ''))
+        .filter((part) => part !== '')
+        .join('\n')
+      if (text !== '') return text
+    }
+  }
+  try {
+    return JSON.stringify(result ?? '')
+  } catch {
+    return String(result)
+  }
+}
+
+/** Convert one Pi content block to a DSH content block (or drop it). */
+function convertBlock(block: unknown): ContentBlock | undefined {
+  if (block === null || typeof block !== 'object') return undefined
+  const record = block as Record<string, unknown>
+  switch (record.type) {
+    case 'text':
+      return typeof record.text === 'string' ? { type: 'text', text: record.text } : undefined
+    case 'thinking':
+      return typeof record.thinking === 'string' ? { type: 'reasoning', text: record.thinking } : undefined
+    case 'toolCall': {
+      const id = String(record.id ?? '')
+      const name = String(record.name ?? '')
+      const rawArgs = record.arguments
+      const args = typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs ?? {})
+      return { type: 'tool-call', id: ToolCallId(id), name, arguments: args }
+    }
+    case 'toolResult': {
+      // Pi reports tool results as content blocks inside the assistant message;
+      // DSH models them as a separate `tool/result` event, which the
+      // `tool_execution_end` handler already produces.
+      return undefined
+    }
+    default:
+      return undefined
+  }
+}
+
+/** Create a PiAgent instance plus its owning scope and session. */
+export function createPiAgent(options: PiAgentOptions): PiAgent {
+  return new PiAgent(options)
+}

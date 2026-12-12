@@ -1,0 +1,73 @@
+/**
+ * dsh-pi-agent — DeepSeek Harness plugin that runs the Pi coding agent loop
+ * inside DSH's frontend.
+ *
+ * The plugin registers an `AgentFactory` through `ctx.agents.setFactory`, so
+ * every new session the frontend creates is driven by a headless
+ * `pi --mode rpc` child process instead of DSH's own `dsh-agent-loop`.
+ *
+ * Pluggable by configuration: the default loop stays registered underneath;
+ * disable this plugin's entry (or remove the profile patch that inserts it)
+ * and DSH's own loop is active again immediately.
+ *
+ * Mount in the profile patch layer (cordis.patch.yml):
+ *
+ * ```yaml
+ * # Use the Pi loop for all new sessions.
+ * - insert:
+ *     - id: pi-agent
+ *       name: 'dsh-pi-agent'
+ *       config:
+ *         piPath: 'pi'                      # or an absolute path
+ *         cwd: '/path/to/your/project'
+ *         model: 'provider/model'           # e.g. anthropic/claude-sonnet-4-5
+ * # Fall back to DSH's own loop: disable this entry and re-enable agent-loop.
+ * # - id: pi-agent
+ * #   disabled: true
+ * ```
+ */
+import { appendFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import z from '@deepseek-ai/schemastery';
+import { PiAgentFactory } from "./factory.js";
+export { buildPiSessionFile } from "./history.js";
+export const name = 'pi-agent';
+export const inject = ['sessions', 'agents'];
+export const Config = z.object({
+    piPath: z.string(),
+    cwd: z.string(),
+    model: z.string(),
+    debug: z.boolean(),
+});
+export function apply(ctx, config) {
+    const debug = config.debug === true;
+    const trace = (line) => {
+        if (!debug)
+            return;
+        const entry = `${new Date().toISOString()} ${line}`;
+        try {
+            appendFileSync(join(tmpdir(), 'dsh-pi-agent.log'), `${entry}\n`);
+        }
+        catch { /* diagnostics must never break the plugin */ }
+        console.error(`[dsh-pi-agent] ${line}`);
+    };
+    trace(`apply entered config=${JSON.stringify(config)}`);
+    try {
+        const cwd = config.cwd ?? process.cwd();
+        const logger = (line) => {
+            trace(`[pi] ${line}`);
+        };
+        const factory = new PiAgentFactory({ piPath: config.piPath, cwd, model: config.model, logger, trace }, ctx);
+        ctx.agents.setFactory(factory);
+        trace('factory registered (pi loop active)');
+    }
+    catch (error) {
+        trace(`apply failed: ${String(error)}`);
+        throw error;
+    }
+}
+// Re-export the subagent provider entry under a distinct subpath:
+// a profile mounts it as `dsh-pi-agent/subagent` so the loop plugin and the
+// delegation provider stay independently toggleable rows.
+export { name as subagentName, inject as subagentInject, Config as SubagentConfig, apply as subagentApply, } from "./subagent.js";

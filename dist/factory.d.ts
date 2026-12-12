@@ -1,0 +1,39 @@
+/**
+ * PiAgentFactory — the `AgentFactory` (`ctx.agents.setFactory`) that turns
+ * DSH's frontend into a client for the Pi coding agent loop.
+ *
+ * When this plugin is loaded, every new session the frontend creates is
+ * driven by a Pi child process (`pi --mode rpc`) instead of DSH's own
+ * `dsh-agent-loop`. The factory mints the session, the scoped PiAgent, and
+ * the Pi RPC child, then publishes both through the same ordered boundary the
+ * default loop uses (`session/created`, `agent/created`,
+ * `agent/session-start`), so DSH's frontend, hooks, and session log work
+ * unchanged.
+ *
+ * To fall back to DSH's own loop, disable this plugin's entry (or the
+ * profile patch inserting it) — the default `agent-loop` factory remains
+ * registered underneath and becomes active again.
+ */
+import type { Context } from '@deepseek-ai/cordis';
+import { type AgentFactory, type AgentHandle, type CreateAgentOptions, type ResumeAgentOptions } from '@deepseek-ai/dsh-agent';
+export interface PiFactoryOptions {
+    /** Absolute path to the Pi executable (defaults to `pi` on PATH). */
+    piPath?: string;
+    /** Working directory for Pi sessions (defaults to process.cwd()). */
+    cwd: string;
+    /** Pi model route (`provider/model`, e.g. `anthropic/claude-sonnet-4-5`). */
+    model?: string;
+    /** Diagnostics sink; omit to keep quiet. */
+    logger?: (line: string) => void;
+    /** Lifecycle trace sink (apply/createAgent/resume); omit to keep quiet. */
+    trace?: (line: string) => void;
+}
+export declare class PiAgentFactory implements AgentFactory {
+    private readonly options;
+    private readonly registryCtx;
+    constructor(options: PiFactoryOptions, registryCtx: Context);
+    createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>;
+    resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>;
+    /** Mint the Pi RPC child, build the scoped PiAgent, and publish the pair. */
+    private assembleAndPublish;
+}
