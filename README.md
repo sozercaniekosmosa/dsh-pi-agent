@@ -105,53 +105,27 @@ targeted DSH 0.1.0-rc.7 and does not load on 0.2.x (`CallId` is now
 `ToolCallId`, `Session.append` takes surface intents, `AgentFactory` gained
 `agents.announce`, the packaged `Inbox`/`AgentModel` moved into the loop).
 
-The package ships a `dsh.bundle` manifest (`cordis.patch.yml` at its root) and a
-prebuilt `dist/`, so an install needs no profile edit and no local build:
-
-```bash
-dsh plugin --profile <name> add dsh-pi-agent       # npm, once published
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent
-```
-
-The bundle patch inserts the mode-aware `pi-agent` row and adds the **Режим PI**
-preset to the picker. If the profile already carries a manual `- insert:` block
-for `pi-agent`, delete it first — two inserts would mount two Pi factories.
-
-Pin a commit when you want a fixed snapshot rather than `main`'s head:
-`github:sozercaniekosmosa/dsh-pi-agent#<sha>`.
-
-Building from source is only needed for development:
+The GitHub source ships no `dist/` (it is gitignored) and the npm entry is no
+longer published, so build the package yourself:
 
 ```bash
 npm install                 # devDependencies are the DSH 0.2.x type packages
-npm run build               # -> dist/ (committed, so this is a refresh)
+npm run build               # -> dist/
 npm pack                    # -> dsh-pi-agent-<version>.tgz
 ```
 
-A self-built tarball installs the same way:
+Install the tarball into a profile (do not install from the git URL — the
+packed artifact would contain no `dist/`):
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.2.5.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.2.3.tgz"
 ```
 
 ### Mounting on DSH 0.2.x
 
-The bundle patch above covers this. Mounting by hand is still supported —
 `ctx.agents.setFactory` accepts exactly **one** factory, and the native
-`agent-loop` row is a required row whose `name` cannot be patched, so a manual
-deployment is either the mode-aware row (native loop stays on):
-
-```yaml
-- insert:
-    - id: pi-agent
-      name: dsh-pi-agent
-      config:
-        piPath: 'pi'
-        cwd: '/path/to/project'
-        debug: true
-```
-
-…or the legacy Pi-only swap (mode-aware routing off, native loop disabled):
+`agent-loop` row is a required row whose `name` cannot be patched. The swap is
+therefore: disable `agent-loop`, then insert this plugin:
 
 ```yaml
 - id: agent-loop
@@ -161,12 +135,13 @@ deployment is either the mode-aware row (native loop stays on):
     - id: pi-agent
       name: dsh-pi-agent
       config:
-        modeAware: false
         piPath: 'pi'
+        cwd: '/path/to/project'
+        debug: true
 ```
 
-Rollback is the inverse: drop the `pi-agent` insert (and the `agent-loop`
-disable, if any), then reload — the native loop registers again.
+Rollback is the inverse: drop the `pi-agent` insert and the `agent-loop`
+disable, then reload — the native loop registers again.
 
 ### Windows
 
