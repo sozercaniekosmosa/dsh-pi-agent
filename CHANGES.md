@@ -110,6 +110,22 @@ every screenshot.
   `@deepseek-ai/dsh-attachment` are unaffected (the service is optional and is
   looked up structurally, with no new peer dependency).
 
+## Installable bundle (plugin-market submission)
+
+- `package.json` now declares `dsh.manifestVersion: 1` and
+  `dsh.bundle.patch: ./cordis.patch.yml`, which is what makes the package
+  installable through `dsh plugin add` and listable in the plugin catalog.
+- New root `cordis.patch.yml`: a single mode-aware `insert` of the `pi-agent`
+  row (native `agent-loop` stays enabled, `piPath: 'pi'`), documented with the
+  optional config keys.
+- `files` ships `cordis.patch.yml` next to `dist/`, so both the npm tarball and
+  the GitHub install carry the bundle patch.
+- README install section rewritten: `dsh plugin add dsh-pi-agent` /
+  `github:sozercaniekosmosa/dsh-pi-agent` first, a self-built tarball as the
+  fallback, plus the manual mount kept for hand-configured profiles. The stale
+  "ships no dist/ — do not install from the git URL" note is gone; `dist/` has
+  been committed since the 0.2.x port.
+
 ## Verification
 
 `harness.mjs` drives the real agent against a real `pi --mode rpc` child and a

@@ -1,6 +1,6 @@
 {
   "name": "dsh-pi-agent",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Use the Pi coding agent (@earendil-works/pi-coding-agent) as the agent loop inside DeepSeek Harness (@deepseek-ai/dsh): drive pi --mode rpc from the official DSH web UI, swap subagents to pi, zero prompt injection.",
   "type": "module",
   "main": "dist/index.js",
@@ -17,8 +17,15 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "cordis.patch.yml"
   ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -33,7 +40,9 @@
     "coding-agent",
     "harness",
     "cordis",
-    "agent"
+    "agent",
+    "dsh-bundle",
+    "agent-loop"
   ],
   "license": "MIT",
   "author": "Micheleww (original author); sozercaniekosmosa (DSH 0.2.x port)",
