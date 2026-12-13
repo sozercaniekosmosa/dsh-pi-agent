@@ -46,14 +46,14 @@ It also makes a clean A/B experiment: same frontend, same session format, switch
 | Session persistence | DSH's session events remain the durable source of truth; a Pi session file is rebuilt from them on every create/resume so the child starts with full history |
 | Approval / permissions | Pi's local-trust model applies — Pi tool calls do not pass through DSH's approval chain |
 | Fallback | Disable this plugin's entry and DSH's own `dsh-agent-loop` becomes active again immediately |
+| Attachments | Pasted screenshots and tool-produced images reach Pi as real pixels: `image` blocks are read back through DSH's attachment service (`ctx.attachments.readImage`) and sent as base64 `images` parts on `prompt`/`steer`, and converted to `image` blocks when a session file is rebuilt |
 
 ## Mid-session handoff
 
 A session does not have to be born under Pi to be driven by it. If a session already ran turns under DSH's own loop (or under an earlier Pi child), resuming it through this plugin picks the conversation up where it left off: DSH's event log (`user/message`, `assistant/message`, `tool/call`, `tool/result`) is converted into a Pi session file and the new child loads it with `--session`, so the full history — earlier DSH-native turns included — lands in its context window.
 
 - DSH remains the single source of truth; the Pi file is a rebuilt snapshot, regenerated on every create/resume (no drift, no duplication).
-- DSH message blocks map natively: `text` → `text`, `reasoning` → `thinking`, `tool-call` → `toolCall` (arguments re-parsed), `tool/result` → `toolResult` (tool name recovered from the call log).
-- Image blocks are currently skipped (attachment refs need the live attachment service); text history carries the context.
+- DSH message blocks map natively: `text` → `text`, `reasoning` → `thinking`, `tool-call` → `toolCall` (arguments re-parsed), `tool/result` → `toolResult` (tool name recovered from the call log), `image` → `image` (bytes read back through the mounted attachment service, see below).
 - Session files land under `~/.dsh/pi-sessions/<session-id>.jsonl` for audit.
 
 ```

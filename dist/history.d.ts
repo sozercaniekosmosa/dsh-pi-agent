@@ -28,10 +28,11 @@
  *   dsh text          → pi text
  *   dsh reasoning     → pi thinking
  *   dsh tool-call     → pi toolCall  (arguments JSON string re-parsed)
- *   dsh image         → skipped (attachment refs need the attachment service)
+ *   dsh image         → pi image     (bytes read through the attachment reader)
  *   dsh tool-result   → pi toolResult (tool name recovered from the call log)
  */
 import type { Session } from '@deepseek-ai/dsh-session';
+import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 /** Pi v3 session file entry shapes (structural mirror, no pi dependency). */
 export interface PiSessionHeader {
     type: 'session';
@@ -55,6 +56,27 @@ interface PiToolCallBlock {
     name: string;
     arguments: Record<string, unknown>;
 }
+/** Pi's encoded image part; DSH image blocks are resolved to bytes first. */
+interface PiImageBlock {
+    type: 'image';
+    data: string;
+    mimeType: string;
+}
+/** Every Pi content block this bridge can write. */
+type PiContentBlock = PiTextBlock | PiThinkingBlock | PiToolCallBlock | PiImageBlock;
+/** One durable image block of a DSH message (bytes live in the attachment service). */
+type ImageBlock = Extract<ContentBlock, {
+    type: 'image';
+}>;
+/**
+ * Read one durable image attachment back as bytes. Supplied by the caller that
+ * owns the mounted attachment service; without it image blocks are dropped
+ * with a log notice instead of terminating the rebuild.
+ */
+export type ReadImage = (ref: ImageBlock['attachment']) => Promise<{
+    data: Uint8Array;
+    mediaType?: string;
+} | undefined>;
 /** Pi's per-request token accounting (required on assistant entries). */
 export interface PiUsage {
     input: number;
@@ -72,7 +94,7 @@ export interface PiUsage {
 }
 export interface PiMessage {
     role: 'user' | 'assistant' | 'toolResult';
-    content: string | Array<PiTextBlock | PiThinkingBlock | PiToolCallBlock>;
+    content: string | PiContentBlock[];
     /** assistant-only */
     provider?: string;
     model?: string;
@@ -100,11 +122,13 @@ export interface BuildPiSessionFileOptions {
     filePath: string;
     /** Diagnostics sink. */
     logger?: (line: string) => void;
+    /** Image byte reader; without it image blocks are dropped with a notice. */
+    readImage?: ReadImage;
 }
 /**
  * Rebuild a Pi v3 session file from a DSH session's event log.
  *
  * @returns the written file path (the `filePath` argument).
  */
-export declare function buildPiSessionFile(options: BuildPiSessionFileOptions): string;
+export declare function buildPiSessionFile(options: BuildPiSessionFileOptions): Promise<string>;
 export {};

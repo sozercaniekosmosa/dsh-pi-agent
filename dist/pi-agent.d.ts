@@ -29,6 +29,8 @@ export interface PiAgentOptions {
     rpc: PiRpcClient;
     /** Working directory reported on the session header. */
     cwd: string;
+    /** Diagnostics sink for image resolution and protocol notices. */
+    logger?: (line: string) => void;
 }
 /**
  * Driver-owned inbox for the Pi loop.
@@ -90,12 +92,15 @@ export declare class PiAgent implements Agent {
     private attemptCounter;
     private streamRevision;
     private attempt;
+    private readonly logger?;
     constructor(options: PiAgentOptions);
     get status(): AgentStatus;
     private setStatus;
     send(message: UserMessage, target: InboxTarget, wakeup: boolean): void;
     followup(message: UserMessage): void;
     steer(message: UserMessage): void;
+    /** Forward one live-run steering message, images included. */
+    private steerPi;
     inject(message: UserMessage): void;
     cancel(cause: AgentCancelCause, options?: CancelOptions): void;
     whenIdle(): Promise<void>;

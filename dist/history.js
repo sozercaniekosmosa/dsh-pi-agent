@@ -28,7 +28,7 @@
  *   dsh text          → pi text
  *   dsh reasoning     → pi thinking
  *   dsh tool-call     → pi toolCall  (arguments JSON string re-parsed)
- *   dsh image         → skipped (attachment refs need the attachment service)
+ *   dsh image         → pi image     (bytes read through the attachment reader)
  *   dsh tool-result   → pi toolResult (tool name recovered from the call log)
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -61,7 +61,7 @@ function mapStopReason(reason, hasToolCalls) {
     }
 }
 /** Convert one DSH content block to Pi blocks; returns [] when skipped. */
-function convertBlocks(blocks, logger) {
+async function convertBlocks(blocks, logger, readImage) {
     const out = [];
     for (const block of blocks) {
         switch (block.type) {
@@ -87,12 +87,37 @@ function convertBlocks(blocks, logger) {
                 out.push({ type: 'toolCall', id: String(block.id), name: block.name, arguments: argumentsRecord });
                 break;
             }
-            case 'image':
-                // Attachment refs resolve through the attachment service at run time;
-                // the rebuild path has no such handle. Text history carries context;
-                // images are dropped with a notice.
-                logger?.(`[history] skipping image block (attachment ref)`);
+            case 'image': {
+                // DSH stores a durable reference; Pi wants the encoded bytes, so the
+                // image is read back through the attachment service when one is wired in.
+                if (block.offloaded === true) {
+                    logger?.('[history] skipping offloaded image block');
+                    break;
+                }
+                if (readImage === undefined) {
+                    logger?.('[history] skipping image block (no attachment reader)');
+                    break;
+                }
+                const ref = block.attachment;
+                if (ref === undefined)
+                    break;
+                try {
+                    const stored = await readImage(ref);
+                    if (stored === undefined) {
+                        logger?.(`[history] skipping image block ${String(ref.attachmentId)} (unreadable attachment)`);
+                        break;
+                    }
+                    out.push({
+                        type: 'image',
+                        data: Buffer.from(stored.data).toString('base64'),
+                        mimeType: stored.mediaType ?? ref.mediaType ?? 'image/png',
+                    });
+                }
+                catch (error) {
+                    logger?.(`[history] skipping image block ${String(ref.attachmentId)}: ${String(error)}`);
+                }
                 break;
+            }
             default:
                 break;
         }
@@ -100,19 +125,21 @@ function convertBlocks(blocks, logger) {
     return out;
 }
 /** Convert a DSH user message to the Pi user message shape. */
-function toPiUserMessage(message, logger) {
-    const blocks = convertBlocks(message.content, logger);
+async function toPiUserMessage(message, logger, readImage) {
+    const blocks = await convertBlocks(message.content, logger, readImage);
+    const hasNonText = blocks.some((block) => block.type !== 'text');
     const text = blocks
         .filter((block) => block.type === 'text')
         .map((block) => block.text)
         .join('\n');
-    // Pure-text user input takes the compact string form pi writes itself.
-    return { role: 'user', content: text === '' ? blocks : text };
+    // Pure-text user input takes the compact string form pi writes itself; a
+    // message carrying an image keeps the block array so the pixels survive.
+    return { role: 'user', content: text === '' || hasNonText ? blocks : text };
 }
 /** Convert a DSH assistant message to the Pi assistant message shape. */
-function toPiAssistantMessage(event, finishReasons, logger) {
+async function toPiAssistantMessage(event, finishReasons, logger, readImage) {
     const message = event.data.message;
-    const blocks = convertBlocks(message.content, logger);
+    const blocks = await convertBlocks(message.content, logger, readImage);
     if (blocks.length === 0)
         return undefined;
     const hasToolCalls = blocks.some((block) => block.type === 'toolCall');
@@ -128,10 +155,10 @@ function toPiAssistantMessage(event, finishReasons, logger) {
     };
 }
 /** Convert a DSH tool result to the Pi toolResult message shape. */
-function toPiToolResultMessage(event, toolNames, logger) {
+async function toPiToolResultMessage(event, toolNames, logger, readImage) {
     const message = event.data.message;
     const callId = String(message.toolCallId ?? '');
-    const content = convertBlocks(message.content, logger);
+    const content = await convertBlocks(message.content, logger, readImage);
     return {
         role: 'toolResult',
         content,
@@ -149,8 +176,8 @@ function entryId(seq) {
  *
  * @returns the written file path (the `filePath` argument).
  */
-export function buildPiSessionFile(options) {
-    const { session, cwd, filePath, logger } = options;
+export async function buildPiSessionFile(options) {
+    const { session, cwd, filePath, logger, readImage } = options;
     const toolNames = new Map();
     const finishReasons = new Map();
     const entries = [];
@@ -166,14 +193,14 @@ export function buildPiSessionFile(options) {
                 toolNames.set(String(event.data.callId), event.data.name);
                 break;
             case 'user/message': {
-                const message = toPiUserMessage(event.data, logger);
+                const message = await toPiUserMessage(event.data, logger, readImage);
                 const id = entryId(event.seq);
                 entries.push({ type: 'message', id, parentId, timestamp: new Date(event.time).toISOString(), message });
                 parentId = id;
                 break;
             }
             case 'assistant/message': {
-                const message = toPiAssistantMessage(event, finishReasons, logger);
+                const message = await toPiAssistantMessage(event, finishReasons, logger, readImage);
                 if (message === undefined)
                     break;
                 const id = entryId(event.seq);
@@ -182,7 +209,7 @@ export function buildPiSessionFile(options) {
                 break;
             }
             case 'tool/result': {
-                const message = toPiToolResultMessage(event, toolNames, logger);
+                const message = await toPiToolResultMessage(event, toolNames, logger, readImage);
                 const id = entryId(event.seq);
                 entries.push({ type: 'message', id, parentId, timestamp: new Date(event.time).toISOString(), message });
                 parentId = id;

@@ -26,6 +26,18 @@ export interface PiEvent {
     type: string;
     [key: string]: unknown;
 }
+/**
+ * One base64 image part accepted by Pi's `prompt`/`steer`/`follow_up`.
+ * DSH stores images as durable attachment refs, so bytes are resolved through
+ * the mounted attachment service before they reach this shape.
+ */
+export interface PiImageContent {
+    type: 'image';
+    /** Base64-encoded image bytes. */
+    data: string;
+    /** e.g. `image/png`, `image/jpeg`, `image/webp`, `image/gif`. */
+    mimeType: string;
+}
 export interface PiRpcClientOptions {
     /** Pi executable; defaults to `pi` resolved from PATH. */
     piPath?: string;
@@ -62,8 +74,8 @@ export declare class PiRpcClient {
      * @returns the response envelope (success or failure).
      */
     send(command: PiCommand): Promise<PiResponse>;
-    /** Send a prompt and await the terminal `response` (run completion signal). */
-    prompt(message: string): Promise<void>;
+    /** Send a prompt, optionally with images, and await the terminal `response` (run completion signal). */
+    prompt(message: string, images?: readonly PiImageContent[]): Promise<void>;
     /** Abort the active run. */
     abort(): Promise<void>;
     /** Subscribe to agent events. Returns an unsubscribe function. */

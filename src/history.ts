@@ -28,7 +28,7 @@
  *   dsh text          → pi text
  *   dsh reasoning     → pi thinking
  *   dsh tool-call     → pi toolCall  (arguments JSON string re-parsed)
- *   dsh image         → skipped (attachment refs need the attachment service)
+ *   dsh image         → pi image     (bytes read through the attachment reader)
  *   dsh tool-result   → pi toolResult (tool name recovered from the call log)
  */
 
@@ -56,10 +56,27 @@ export interface PiSessionHeader {
 interface PiTextBlock { type: 'text'; text: string }
 interface PiThinkingBlock { type: 'thinking'; thinking: string }
 interface PiToolCallBlock { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> }
+/** Pi's encoded image part; DSH image blocks are resolved to bytes first. */
+interface PiImageBlock { type: 'image'; data: string; mimeType: string }
+
+/** Every Pi content block this bridge can write. */
+type PiContentBlock = PiTextBlock | PiThinkingBlock | PiToolCallBlock | PiImageBlock
+
+/** One durable image block of a DSH message (bytes live in the attachment service). */
+type ImageBlock = Extract<ContentBlock, { type: 'image' }>
+
+/**
+ * Read one durable image attachment back as bytes. Supplied by the caller that
+ * owns the mounted attachment service; without it image blocks are dropped
+ * with a log notice instead of terminating the rebuild.
+ */
+export type ReadImage = (ref: ImageBlock['attachment']) => Promise<
+  { data: Uint8Array; mediaType?: string } | undefined
+>
 
 /** Pi user content may be a bare string; assistant/toolResult content is blocks. */
-type PiUserContent = string | Array<PiTextBlock | PiThinkingBlock>
-type PiAssistantContent = Array<PiTextBlock | PiThinkingBlock | PiToolCallBlock>
+type PiUserContent = string | PiContentBlock[]
+type PiAssistantContent = PiContentBlock[]
 
 /** Pi's per-request token accounting (required on assistant entries). */
 export interface PiUsage {
@@ -73,7 +90,7 @@ export interface PiUsage {
 
 export interface PiMessage {
   role: 'user' | 'assistant' | 'toolResult'
-  content: string | Array<PiTextBlock | PiThinkingBlock | PiToolCallBlock>
+  content: string | PiContentBlock[]
   /** assistant-only */
   provider?: string
   model?: string
@@ -103,6 +120,8 @@ export interface BuildPiSessionFileOptions {
   filePath: string
   /** Diagnostics sink. */
   logger?: (line: string) => void
+  /** Image byte reader; without it image blocks are dropped with a notice. */
+  readImage?: ReadImage
 }
 
 /** Pi requires a usage record on every assistant entry; DSH may omit it. */
@@ -133,8 +152,12 @@ function mapStopReason(reason: { kind: string } | undefined, hasToolCalls: boole
 }
 
 /** Convert one DSH content block to Pi blocks; returns [] when skipped. */
-function convertBlocks(blocks: readonly ContentBlock[], logger?: (line: string) => void): Array<PiTextBlock | PiThinkingBlock | PiToolCallBlock> {
-  const out: Array<PiTextBlock | PiThinkingBlock | PiToolCallBlock> = []
+async function convertBlocks(
+  blocks: readonly ContentBlock[],
+  logger?: (line: string) => void,
+  readImage?: ReadImage,
+): Promise<PiContentBlock[]> {
+  const out: PiContentBlock[] = []
   for (const block of blocks) {
     switch (block.type) {
       case 'text':
@@ -158,12 +181,35 @@ function convertBlocks(blocks: readonly ContentBlock[], logger?: (line: string) 
         out.push({ type: 'toolCall', id: String(block.id), name: block.name, arguments: argumentsRecord })
         break
       }
-      case 'image':
-        // Attachment refs resolve through the attachment service at run time;
-        // the rebuild path has no such handle. Text history carries context;
-        // images are dropped with a notice.
-        logger?.(`[history] skipping image block (attachment ref)`)
+      case 'image': {
+        // DSH stores a durable reference; Pi wants the encoded bytes, so the
+        // image is read back through the attachment service when one is wired in.
+        if (block.offloaded === true) {
+          logger?.('[history] skipping offloaded image block')
+          break
+        }
+        if (readImage === undefined) {
+          logger?.('[history] skipping image block (no attachment reader)')
+          break
+        }
+        const ref = block.attachment
+        if (ref === undefined) break
+        try {
+          const stored = await readImage(ref)
+          if (stored === undefined) {
+            logger?.(`[history] skipping image block ${String(ref.attachmentId)} (unreadable attachment)`)
+            break
+          }
+          out.push({
+            type: 'image',
+            data: Buffer.from(stored.data).toString('base64'),
+            mimeType: stored.mediaType ?? ref.mediaType ?? 'image/png',
+          })
+        } catch (error: unknown) {
+          logger?.(`[history] skipping image block ${String(ref.attachmentId)}: ${String(error)}`)
+        }
         break
+      }
       default:
         break
     }
@@ -172,24 +218,31 @@ function convertBlocks(blocks: readonly ContentBlock[], logger?: (line: string) 
 }
 
 /** Convert a DSH user message to the Pi user message shape. */
-function toPiUserMessage(message: UserMessage, logger?: (line: string) => void): PiMessage {
-  const blocks = convertBlocks(message.content, logger)
+async function toPiUserMessage(
+  message: UserMessage,
+  logger?: (line: string) => void,
+  readImage?: ReadImage,
+): Promise<PiMessage> {
+  const blocks = await convertBlocks(message.content, logger, readImage)
+  const hasNonText = blocks.some((block) => block.type !== 'text')
   const text = blocks
     .filter((block): block is PiTextBlock => block.type === 'text')
     .map((block) => block.text)
     .join('\n')
-  // Pure-text user input takes the compact string form pi writes itself.
-  return { role: 'user', content: text === '' ? blocks : text }
+  // Pure-text user input takes the compact string form pi writes itself; a
+  // message carrying an image keeps the block array so the pixels survive.
+  return { role: 'user', content: text === '' || hasNonText ? blocks : text }
 }
 
 /** Convert a DSH assistant message to the Pi assistant message shape. */
-function toPiAssistantMessage(
+async function toPiAssistantMessage(
   event: SessionEvent<'assistant/message'>,
   finishReasons: ReadonlyMap<number, { kind: string }>,
   logger?: (line: string) => void,
-): PiMessage | undefined {
+  readImage?: ReadImage,
+): Promise<PiMessage | undefined> {
   const message = event.data.message as AssistantMessage
-  const blocks = convertBlocks(message.content, logger)
+  const blocks = await convertBlocks(message.content, logger, readImage)
   if (blocks.length === 0) return undefined
   const hasToolCalls = blocks.some((block) => block.type === 'toolCall')
   const source = message.source as { kind?: string; provider?: string; model?: string } | undefined
@@ -205,14 +258,15 @@ function toPiAssistantMessage(
 }
 
 /** Convert a DSH tool result to the Pi toolResult message shape. */
-function toPiToolResultMessage(
+async function toPiToolResultMessage(
   event: SessionEvent<'tool/result'>,
   toolNames: ReadonlyMap<string, string>,
   logger?: (line: string) => void,
-): PiMessage {
+  readImage?: ReadImage,
+): Promise<PiMessage> {
   const message = event.data.message as ToolResultMessage
   const callId = String(message.toolCallId ?? '')
-  const content = convertBlocks(message.content, logger)
+  const content = await convertBlocks(message.content, logger, readImage)
   return {
     role: 'toolResult',
     content,
@@ -232,8 +286,8 @@ function entryId(seq: number): string {
  *
  * @returns the written file path (the `filePath` argument).
  */
-export function buildPiSessionFile(options: BuildPiSessionFileOptions): string {
-  const { session, cwd, filePath, logger } = options
+export async function buildPiSessionFile(options: BuildPiSessionFileOptions): Promise<string> {
+  const { session, cwd, filePath, logger, readImage } = options
 
   const toolNames = new Map<string, string>()
   const finishReasons = new Map<number, { kind: string }>()
@@ -251,14 +305,14 @@ export function buildPiSessionFile(options: BuildPiSessionFileOptions): string {
         toolNames.set(String(event.data.callId), event.data.name)
         break
       case 'user/message': {
-        const message = toPiUserMessage(event.data as UserMessage, logger)
+        const message = await toPiUserMessage(event.data as UserMessage, logger, readImage)
         const id = entryId(event.seq)
         entries.push({ type: 'message', id, parentId, timestamp: new Date(event.time).toISOString(), message })
         parentId = id
         break
       }
       case 'assistant/message': {
-        const message = toPiAssistantMessage(event, finishReasons, logger)
+        const message = await toPiAssistantMessage(event, finishReasons, logger, readImage)
         if (message === undefined) break
         const id = entryId(event.seq)
         entries.push({ type: 'message', id, parentId, timestamp: new Date(event.time).toISOString(), message })
@@ -266,7 +320,7 @@ export function buildPiSessionFile(options: BuildPiSessionFileOptions): string {
         break
       }
       case 'tool/result': {
-        const message = toPiToolResultMessage(event, toolNames, logger)
+        const message = await toPiToolResultMessage(event, toolNames, logger, readImage)
         const id = entryId(event.seq)
         entries.push({ type: 'message', id, parentId, timestamp: new Date(event.time).toISOString(), message })
         parentId = id

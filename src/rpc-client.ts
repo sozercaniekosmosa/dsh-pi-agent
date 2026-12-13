@@ -36,6 +36,19 @@ export interface PiEvent {
   [key: string]: unknown
 }
 
+/**
+ * One base64 image part accepted by Pi's `prompt`/`steer`/`follow_up`.
+ * DSH stores images as durable attachment refs, so bytes are resolved through
+ * the mounted attachment service before they reach this shape.
+ */
+export interface PiImageContent {
+  type: 'image'
+  /** Base64-encoded image bytes. */
+  data: string
+  /** e.g. `image/png`, `image/jpeg`, `image/webp`, `image/gif`. */
+  mimeType: string
+}
+
 export interface PiRpcClientOptions {
   /** Pi executable; defaults to `pi` resolved from PATH. */
   piPath?: string
@@ -165,9 +178,13 @@ export class PiRpcClient {
     })
   }
 
-  /** Send a prompt and await the terminal `response` (run completion signal). */
-  async prompt(message: string): Promise<void> {
-    const response = await this.send({ type: 'prompt', message })
+  /** Send a prompt, optionally with images, and await the terminal `response` (run completion signal). */
+  async prompt(message: string, images?: readonly PiImageContent[]): Promise<void> {
+    const response = await this.send({
+      type: 'prompt',
+      message,
+      ...(images === undefined || images.length === 0 ? {} : { images }),
+    })
     if (!response.success) throw new Error(`pi prompt failed: ${response.error ?? 'unknown error'}`)
   }
 
