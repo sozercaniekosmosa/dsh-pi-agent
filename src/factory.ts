@@ -39,7 +39,7 @@ interface SessionStore {
 }
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { buildPiSessionFile } from './history.ts'
+import { buildPiSessionFile, type ReadImage } from './history.ts'
 import { PiAgent } from './pi-agent.ts'
 import { PiRpcClient } from './rpc-client.ts'
 
@@ -137,6 +137,30 @@ export class PiAgentFactory implements AgentFactory {
     }
   }
 
+  /**
+   * Resolve a reader for durable image attachments from the host's attachment
+   * service. The service (`@deepseek-ai/dsh-attachment`) is optional host
+   * middleware, so it is looked up structurally instead of being declared as a
+   * peer dependency: a profile without it simply keeps the ref-only history.
+   * @returns the reader, or undefined when no attachment service is mounted.
+   */
+  private attachmentReader(): ReadImage | undefined {
+    const service = (() => {
+      try {
+        return this.registryCtx.get('attachments')
+      } catch {
+        return undefined
+      }
+    })() as
+      | { readImage(ref: never): Promise<{ data: Uint8Array; ref: { mediaType?: string } }> }
+      | undefined
+    if (service === undefined || service === null) return undefined
+    return async (ref) => {
+      const stored = await service.readImage(ref as never)
+      return { data: stored.data, mediaType: stored.ref?.mediaType }
+    }
+  }
+
   /** Mint the Pi RPC child, build the scoped PiAgent, and publish the pair. */
   private async assembleAndPublish(
     ownerCtx: Context,
@@ -166,12 +190,16 @@ export class PiAgentFactory implements AgentFactory {
     const scope = createScope(this.registryCtx, id as unknown as ScopeKey)
     // Rebuild the Pi session from DSH's durable log: the child inherits the
     // complete conversation (DSH-native turns and earlier Pi turns alike), so
-    // a session handed off mid-stream continues with full context.
-    const sessionFile = buildPiSessionFile({
+    // a session handed off mid-stream continues with full context. Images are
+    // durable attachment refs in that log, so the rebuild resolves them back to
+    // bytes through the mounted attachment service when the profile has one.
+    const attachments = this.attachmentReader()
+    const sessionFile = await buildPiSessionFile({
       session,
       cwd,
       filePath: join(homedir(), '.dsh', 'pi-sessions', `${String(id).replace(/[^\w-]/g, '_')}.jsonl`),
       logger: this.options.logger,
+      ...(attachments === undefined ? {} : { readImage: attachments }),
     })
     const rpc = new PiRpcClient({
       cwd,
@@ -183,6 +211,7 @@ export class PiAgentFactory implements AgentFactory {
     const agent = new PiAgent({
       ctx: this.registryCtx,
       session,
+      logger: this.options.logger,
       agentOptions: {
         ...agentOptions,
         // Only fill route fields the caller did not provide.

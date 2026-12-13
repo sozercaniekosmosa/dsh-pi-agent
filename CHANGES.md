@@ -82,6 +82,34 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.2.2-rc.3**
   `/tmp/...` silently resolved to `C:\tmp` / `D:\tmp` on Windows and never
   existed) and are mirrored to stderr when `debug: true`.
 
+## Attachments (images)
+
+`src/pi-agent.ts`, `src/rpc-client.ts`, `src/history.ts`, `src/factory.ts`
+
+Pi's RPC surface accepts an optional `images` array on `prompt` / `steer` /
+`follow_up`, and Pi v3 session files accept `image` content blocks — but the
+bridges never produced either, so a session running on the Pi loop silently lost
+every screenshot.
+
+- DSH stores an attached image as `{ type: 'image', attachment: ImageAttachmentRef }`,
+  a durable reference whose bytes live in the mounted attachment service
+  (`ctx.attachments.readImage`). `resolveImages()` reads each block, base64
+  encodes it, and returns Pi `ImageContent` parts; `offloaded` blocks keep DSH's
+  own request-limit decision (text placeholder only) and an unreadable ref is
+  logged and skipped instead of failing the turn.
+- `runTurn()` collects the images of every claimed message (queued turn plus
+  steering) and sends them with the prompt; an image-only message gets an
+  `[image attachment]` prompt so Pi still starts a run. `steer()` forwards
+  images on the live `steer` command.
+- `buildPiSessionFile()` is now async and takes an optional `readImage` reader:
+  image blocks become Pi `image` blocks instead of being dropped, so resumed and
+  handed-off sessions keep their pictures. A user message that carries images
+  keeps its block array (pure text still uses the compact string form).
+- `PiAgentFactory` resolves the attachment service once and passes the reader to
+  the rebuild plus the logger to `PiAgent`. Profiles without
+  `@deepseek-ai/dsh-attachment` are unaffected (the service is optional and is
+  looked up structurally, with no new peer dependency).
+
 ## Verification
 
 `harness.mjs` drives the real agent against a real `pi --mode rpc` child and a
@@ -105,5 +133,6 @@ real event-sourced DSH `Session` (no DSH app):
 - DSH-native prompt assembly, approval chain, compaction and PTC tool executors
   are bypassed for pi-driven sessions by design (Pi brings its own prompt and
   tools).
-- Image blocks in history are skipped (attachment refs need the live attachment
-  service).
+- `type: 'file'` blocks (verbatim file attachments) are still not forwarded:
+  DSH projects them to read-only handle text, and Pi has no file part in its
+  prompt surface.

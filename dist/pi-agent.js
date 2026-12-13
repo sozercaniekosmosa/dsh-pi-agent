@@ -145,6 +145,59 @@ function extractDshText(message) {
         .join('\n');
 }
 /**
+ * Locate the attachment service on a context, tolerating hosts that do not
+ * mount one (a Pi-only deployment, or a store that only persists refs).
+ * @returns the reader, or undefined when the service is not reachable.
+ */
+function attachmentService(ctx) {
+    try {
+        const read = ctx.get('attachments');
+        return read === undefined || read === null ? undefined : read;
+    }
+    catch {
+        return undefined;
+    }
+}
+/**
+ * Resolve the image blocks of one message into Pi `ImageContent` parts.
+ *
+ * DSH stores an attached image as `{ type: 'image', attachment: … }`, a durable
+ * reference whose bytes live in the attachment service; Pi's RPC surface wants
+ * base64 payloads. Blocks marked `offloaded` keep DSH's own request-limit
+ * decision (text placeholder only), a ref that cannot be read is logged and
+ * skipped so text still reaches the child, and order is preserved.
+ */
+async function resolveImages(ctx, message, logger) {
+    const content = Array.isArray(message.content) ? message.content : [];
+    if (!content.some((block) => block.type === 'image'))
+        return [];
+    const attachments = attachmentService(ctx);
+    if (attachments === undefined) {
+        logger?.('[pi] image blocks skipped: attachment service is not mounted');
+        return [];
+    }
+    const images = [];
+    for (const block of content) {
+        if (block.type !== 'image' || block.offloaded === true)
+            continue;
+        const ref = block.attachment;
+        if (ref === undefined)
+            continue;
+        try {
+            const stored = await attachments.readImage(ref);
+            images.push({
+                type: 'image',
+                data: Buffer.from(stored.data).toString('base64'),
+                mimeType: stored.ref?.mediaType ?? ref.mediaType ?? 'image/png',
+            });
+        }
+        catch (error) {
+            logger?.(`[pi] image ${String(ref.attachmentId)} skipped: ${String(error)}`);
+        }
+    }
+    return images;
+}
+/**
  * One Pi run folded into a compact durable stream plus the live frames the
  * frontend renders while the run is in flight.
  */
@@ -249,9 +302,11 @@ export class PiAgent {
     attemptCounter = 0;
     streamRevision = 0;
     attempt = null;
+    logger;
     constructor(options) {
         this.rpc = options.rpc;
         this.cwd = options.cwd;
+        this.logger = options.logger;
         this.id = options.session.id;
         this.options = options.agentOptions;
         this.session = options.session;
@@ -300,11 +355,22 @@ export class PiAgent {
         // Pi supports interrupting a live run with its `steer` command; when idle
         // the next prompt carries the message.
         if (this.rpc.running && this._status === 'running') {
-            void this.rpc.send({ type: 'steer', message: extractDshText(message) }).catch(() => undefined);
+            void this.steerPi(message);
         }
         else {
             void this.drive();
         }
+    }
+    /** Forward one live-run steering message, images included. */
+    async steerPi(message) {
+        const images = await resolveImages(this.ctx, message, this.logger);
+        await this.rpc
+            .send({
+            type: 'steer',
+            message: extractDshText(message),
+            ...(images.length === 0 ? {} : { images }),
+        })
+            .catch(() => undefined);
     }
     inject(message) {
         this.inbox.append('next-step', message);
@@ -372,11 +438,19 @@ export class PiAgent {
                 .map((steered) => extractDshText(steered))
                 .filter((text) => text !== '')
                 .join('\n');
-            const promptText = steerText === '' ? extractDshText(primary) : `${extractDshText(primary)}\n${steerText}`;
+            const rawPromptText = steerText === '' ? extractDshText(primary) : `${extractDshText(primary)}\n${steerText}`;
+            // Screenshots and other pasted images are durable attachment refs in DSH's
+            // log; Pi needs the encoded bytes, so resolve every claimed message before
+            // issuing the prompt. An image-only message still needs a non-empty prompt.
+            const images = [];
+            for (const claimedMessage of claimed) {
+                images.push(...(await resolveImages(this.ctx, claimedMessage, this.logger)));
+            }
+            const promptText = rawPromptText.trim() === '' && images.length > 0 ? '[image attachment]' : rawPromptText;
             // Arm the settle wait BEFORE issuing the prompt: `agent_settled` can
             // arrive before the prompt response envelope.
             const settled = this.waitSettled();
-            await this.rpc.prompt(promptText);
+            await this.rpc.prompt(promptText, images);
             await settled;
         }
         catch (error) {

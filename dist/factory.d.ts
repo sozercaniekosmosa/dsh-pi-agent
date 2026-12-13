@@ -34,6 +34,14 @@ export declare class PiAgentFactory implements AgentFactory {
     constructor(options: PiFactoryOptions, registryCtx: Context);
     createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>;
     resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>;
+    /**
+     * Resolve a reader for durable image attachments from the host's attachment
+     * service. The service (`@deepseek-ai/dsh-attachment`) is optional host
+     * middleware, so it is looked up structurally instead of being declared as a
+     * peer dependency: a profile without it simply keeps the ref-only history.
+     * @returns the reader, or undefined when no attachment service is mounted.
+     */
+    private attachmentReader;
     /** Mint the Pi RPC child, build the scoped PiAgent, and publish the pair. */
     private assembleAndPublish;
 }

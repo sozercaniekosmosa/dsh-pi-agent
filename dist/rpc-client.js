@@ -123,9 +123,13 @@ export class PiRpcClient {
             });
         });
     }
-    /** Send a prompt and await the terminal `response` (run completion signal). */
-    async prompt(message) {
-        const response = await this.send({ type: 'prompt', message });
+    /** Send a prompt, optionally with images, and await the terminal `response` (run completion signal). */
+    async prompt(message, images) {
+        const response = await this.send({
+            type: 'prompt',
+            message,
+            ...(images === undefined || images.length === 0 ? {} : { images }),
+        });
         if (!response.success)
             throw new Error(`pi prompt failed: ${response.error ?? 'unknown error'}`);
     }
