@@ -80,6 +80,14 @@ export function apply(ctx, config) {
         }
         const presetId = config.presetId ?? 'pi';
         const install = (native) => {
+            try {
+                ctx.fiber.assertActive();
+            }
+            catch {
+                // Startup/--help may tear the tree down before the loader settles.
+                trace('context inactive; skipping mode setup');
+                return;
+            }
             if (native === undefined) {
                 // No native loop to share the process with. The mode picker cannot
                 // switch engines here, so keep the old Pi-only behavior.
