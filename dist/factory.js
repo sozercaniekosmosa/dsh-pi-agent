@@ -2,21 +2,14 @@
  * PiAgentFactory — the `AgentFactory` (`ctx.agents.setFactory`) that turns
  * DSH's frontend into a client for the Pi coding agent loop.
  *
- * When this plugin is loaded, every new session the frontend creates is
- * driven by a Pi child process (`pi --mode rpc`) instead of DSH's own
- * `dsh-agent-loop`. The factory mints the session, the scoped PiAgent, and
- * the Pi RPC child, then publishes both through the same ordered boundary the
- * default loop uses (`session/created`, `agent/created`,
- * `agent/session-start`), so DSH's frontend, hooks, and session log work
- * unchanged.
- *
- * To fall back to DSH's own loop, disable this plugin's entry (or the
- * profile patch inserting it) — the default `agent-loop` factory remains
- * registered underneath and becomes active again.
+ * When this plugin is loaded in legacy mode, every new session the frontend
+ * creates is driven by a Pi child process (`pi --mode rpc`) instead of DSH's
+ * own `dsh-agent-loop`. In mode-aware mode the factory is one branch of the
+ * dispatcher installed by `mode.ts`. The factory mints the session data, the
+ * scoped PiAgent, and the Pi RPC child, then publishes both through the same
+ * ordered boundary the default loop uses (`session/created`, `agent/created`),
+ * so DSH's frontend, hooks, and session log work unchanged.
  */
-import {} from '@deepseek-ai/dsh-agent';
-import { createScope, scopeOf } from '@deepseek-ai/dsh-scope';
-import { SessionLogOffset, interruptedTurnClosers, } from '@deepseek-ai/dsh-session';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { buildPiSessionFile } from "./history.js";
@@ -32,30 +25,56 @@ export class PiAgentFactory {
     async createAgent(ownerCtx, options) {
         const id = options.sessionId;
         this.options.trace?.(`createAgent id=${String(id)} meta=${JSON.stringify(options.meta)}`);
-        const cwd = options.meta?.cwd ?? this.options.cwd;
-        const persistence = this.registryCtx.get('sessionPersistence');
-        const session = this.registryCtx.sessions.prepare(id, {
-            ...options.meta === undefined ? {} : { meta: options.meta },
-            ...options.seed === undefined ? {} : { seed: options.seed },
-        });
-        let store;
+        if (options.signal?.aborted)
+            throw new Error(`agent "${id}" creation aborted`);
+        const createOptions = {
+            ...(options.seed === undefined ? {} : { seed: options.seed }),
+            ...(options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount }),
+            ...(options.parentSource === undefined ? {} : { parentSource: options.parentSource }),
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+        };
+        const data = await this.registryCtx.sessionData.create(id, options.meta === undefined ? undefined : { ...options.meta }, createOptions);
+        let session;
         try {
-            if (persistence !== undefined) {
-                const write = await persistence.create(session.header, {
-                    inheritedEventCount: session.inheritedEventCount,
-                    ...options.signal === undefined ? {} : { signal: options.signal },
-                });
-                store = { handle: write, storedCount: 0 };
-            }
-            const handle = await this.assembleAndPublish(ownerCtx, 'startup', id, session, cwd, options.agentOptions, options.signal, options.setup, store);
+            session = this.registryCtx.sessions.prepare(data, { mode: 'create' });
+        }
+        catch (error) {
+            await data.close().catch(() => undefined);
+            this.options.trace?.(`createAgent prepare FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+        const cwd = session.header.cwd ?? this.options.cwd;
+        try {
+            const handle = await this.assembleAndPublish(ownerCtx, 'startup', id, session, cwd, options.agentOptions, options.signal, options.setup, data);
             this.options.trace?.(`createAgent OK id=${String(id)}`);
             return handle;
         }
         catch (error) {
-            await store?.handle.close().catch(() => undefined);
             this.options.trace?.(`createAgent FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
+    }
+    async createFromData(ownerCtx, data, options) {
+        const id = data.header.id;
+        this.options.trace?.(`createFromData id=${String(id)} mode=${options.mode}`);
+        if (options.signal?.aborted) {
+            await data.close().catch(() => undefined);
+            throw new Error(`agent "${id}" creation aborted`);
+        }
+        let session;
+        try {
+            session = this.registryCtx.sessions.prepare(data, { mode: options.mode });
+        }
+        catch (error) {
+            await data.close().catch(() => undefined);
+            this.options.trace?.(`createFromData prepare FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+        const source = options.mode === 'create' ? 'startup' : 'resume';
+        const cwd = session.header.cwd ?? this.options.cwd;
+        const handle = await this.assembleAndPublish(ownerCtx, source, id, session, cwd, options.agentOptions, options.signal, options.setup, data);
+        this.options.trace?.(`createFromData OK id=${String(id)}`);
+        return handle;
     }
     async resume(ownerCtx, options) {
         const persistence = this.registryCtx.get('sessionPersistence');
@@ -64,35 +83,31 @@ export class PiAgentFactory {
         }
         const id = options.resumeSessionId;
         this.options.trace?.(`resume id=${String(id)}`);
-        let write;
+        if (options.signal?.aborted)
+            throw new Error(`agent "${id}" resume aborted`);
+        // `open(..., { mode: 'write' })` claims single-writer ownership and closes
+        // any interrupted final turn in the opened data. SessionData owns the write
+        // handle; the factory only closes the data when the agent is torn down.
+        const data = await this.registryCtx.sessionData.open(id, {
+            mode: 'write',
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+        });
+        let session;
         try {
-            // `open(..., 'write')` claims single-writer ownership; the persistence
-            // backend routes every later `session/event` of this session into it.
-            write = await persistence.open(id, 'write', {
-                ...options.signal === undefined ? {} : { signal: options.signal },
-            });
-            const cold = await write.read(0, undefined, {
-                ...options.signal === undefined ? {} : { signal: options.signal },
-            });
-            // A log whose last turn never closed gets synthetic closers first, so the
-            // rebuilt Session is a valid prefix and Pi sees no dangling call.
-            const closers = interruptedTurnClosers(cold.events);
-            if (closers.length > 0)
-                await write.append(closers);
-            const session = this.registryCtx.sessions.prepare(id, {
-                seed: [...cold.events, ...closers],
-                meta: structuredClone(write.header),
-                inheritedEventCount: write.inheritedEventCount,
-                eventState: cold.eventState,
-            });
-            const store = { handle: write, storedCount: cold.events.length + closers.length };
-            const cwd = session.header.cwd ?? this.options.cwd;
-            const handle = await this.assembleAndPublish(ownerCtx, 'resume', id, session, cwd, options.agentOptions, options.signal, options.setup, store);
+            session = this.registryCtx.sessions.prepare(data, { mode: 'restore' });
+        }
+        catch (error) {
+            await data.close().catch(() => undefined);
+            this.options.trace?.(`resume prepare FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+        const cwd = session.header.cwd ?? this.options.cwd;
+        try {
+            const handle = await this.assembleAndPublish(ownerCtx, 'resume', id, session, cwd, options.agentOptions, options.signal, options.setup, data);
             this.options.trace?.(`resume OK id=${String(id)}`);
             return handle;
         }
         catch (error) {
-            await write?.close().catch(() => undefined);
             this.options.trace?.(`resume FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
@@ -121,7 +136,7 @@ export class PiAgentFactory {
         };
     }
     /** Mint the Pi RPC child, build the scoped PiAgent, and publish the pair. */
-    async assembleAndPublish(ownerCtx, source, id, session, cwd, agentOptions, signal, setup, store) {
+    async assembleAndPublish(ownerCtx, source, id, session, cwd, agentOptions, signal, setup, data) {
         ownerCtx.fiber.assertActive();
         if (signal?.aborted)
             throw new Error(`agent "${id}" creation aborted`);
@@ -135,7 +150,6 @@ export class PiAgentFactory {
             : this.options.model ?? '';
         const provider = model.split('/')[0] ?? '';
         const modelId = model.split('/').slice(1).join('/');
-        const scope = createScope(this.registryCtx, id);
         // Rebuild the Pi session from DSH's durable log: the child inherits the
         // complete conversation (DSH-native turns and earlier Pi turns alike), so
         // a session handed off mid-stream continues with full context. Images are
@@ -169,12 +183,13 @@ export class PiAgentFactory {
             rpc,
             cwd,
         });
-        // Creation-window composition (the AgentFactory contract): await the
-        // caller's setup on the agent's scoped context, invoke its synchronous
-        // commit if any, and only then insert/announce — so no observer can see a
-        // partially configured child world. Setup composes, it never drives. It
-        // runs inside the try below so a rejection rolls the child back through
-        // the same dispose path (agent, rpc child, scope).
+        // Creation-window composition (the AgentFactory contract): flush seed data,
+        // announce the Session so setup may append, await the caller's setup on the
+        // agent's scoped context, invoke its synchronous commit if any, and only
+        // then insert/announce the Agent — so no observer can see a partially
+        // configured child world. Setup composes, it never drives. It runs inside
+        // the try below so a rejection rolls the child back through the same
+        // dispose path (agent, rpc child, session data).
         let detachSession;
         let detachAgent;
         let disposing;
@@ -182,7 +197,7 @@ export class PiAgentFactory {
             try {
                 agent.dispose();
                 rpc.close();
-                await store?.handle.close().catch(() => undefined);
+                await data.close().catch(() => undefined);
             }
             finally {
                 try {
@@ -200,6 +215,11 @@ export class PiAgentFactory {
             void dispose();
         });
         try {
+            // Seed events, inherited markers, and synthetic closers never reach the
+            // persistence backend's live feed; flush them before entering the store.
+            await data.flush();
+            detachSession = agent.ctx.sessions.enter(session);
+            agent.ctx.sessions.announce(session);
             if (setup !== undefined) {
                 try {
                     const setupCommit = await setup(agent.ctx, agent);
@@ -210,15 +230,6 @@ export class PiAgentFactory {
                     throw error;
                 }
             }
-            // Events produced before publication never reach the backend's
-            // `session/event` feed; hand them to the write handle first.
-            if (store !== undefined) {
-                const suffix = session.snapshotEvents(SessionLogOffset(store.storedCount));
-                if (suffix.length > 0)
-                    await store.handle.append(suffix);
-            }
-            detachSession = agent.ctx.sessions.enter(session);
-            agent.ctx.sessions.announce(session);
             detachAgent = this.registryCtx.agents.enter(agent);
             await this.registryCtx.agents.announce(agent, source, signal);
             return { agent, dispose: () => dispose().then(() => undefined) };

@@ -35,6 +35,7 @@ export class PiRpcClient {
             env: process.env,
             stdio: ['pipe', 'pipe', 'pipe'],
             shell: spec.shell,
+            ...(spec.windowsVerbatimArguments === undefined ? {} : { windowsVerbatimArguments: spec.windowsVerbatimArguments }),
         });
         this.proc.stdout.setEncoding('utf8');
         this.proc.stdout.on('data', (chunk) => this.onData(chunk));

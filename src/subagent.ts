@@ -166,6 +166,7 @@ class PiSubagentProvider implements SubagentProvider {
         stdio: ['ignore', 'pipe', 'pipe'],
         signal,
         shell: spec.shell,
+        ...(spec.windowsVerbatimArguments === undefined ? {} : { windowsVerbatimArguments: spec.windowsVerbatimArguments }),
       })
       let stdout = ''
       let stderr = ''

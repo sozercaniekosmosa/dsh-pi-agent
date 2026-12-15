@@ -2,16 +2,22 @@
 
 > **This is a port.** The original plugin by [@Micheleww](https://github.com/Micheleww)
 > ([Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)) targeted DSH
-> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.2.2-rc.3**, with a
-> Windows launch fix, a working in-place mount recipe (see [Mounting on DSH 0.2.x](#mounting-on-dsh-0-2-x)),
-> durable inbox/persistence wiring, and `dist/` committed so a `git` install works
-> out of the box. See [CHANGES.md](CHANGES.md) for the full diff summary.
+> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.3.0-rc.2**, with
+> mode-aware preset routing, a Windows launch fix, durable inbox/persistence
+> wiring, and `dist/` committed so a `git` install works out of the box. See
+> [CHANGES.md](CHANGES.md) for the full diff summary.
 
 Run the [Pi coding agent](https://github.com/earendil-works/pi) ([`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)) as the agent loop inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) ([`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)): a DSH `Agent` plugin that drives a headless `pi --mode rpc` child process, so DSH's frontend — session log, hooks, presets, web UI — works unchanged.
 
+By default the plugin is **mode-aware**: it adds a **Режим PI** / `pi` entry to
+the agent-preset picker and routes only sessions created under that preset to
+the Pi child. Sessions in Standard / PTC / Minimal / Creator keep DSH's native
+`agent-loop`. A legacy Pi-for-everything mode is still available with
+`modeAware: false`.
+
 > **Looking for one of these?**
 > - *"How do I use pi inside DeepSeek Harness / DSH?"* — you are in the right place.
-> - *"Swap the DSH agent-loop for the pi coding agent loop?"* — this plugin replaces the factory with a `pi --mode rpc` child process.
+> - *"Swap the DSH agent-loop for the pi coding agent loop?"* — use `modeAware: false` and disable the native `agent-loop` row, or select **Режим PI** per session.
 > - *"Run pi with a web UI / browser frontend?"* — dsh-pi-agent + the official DSH web app gives pi the full web interface: session persistence, hooks, presets, model selection.
 > - *"Use a minimal clean prompt inside DSH?"* — the pi engine keeps its ~300-token system prompt and four tools; DSH's prompt assembly never reaches the model. Zero prompt injection.
 > - *"Claude Code / Codex subagents inside DSH?"* — DSH already supports those natively; this plugin adds pi as an engine option the same way.
@@ -32,9 +38,9 @@ On every create/resume the plugin rebuilds a Pi session file from DSH's durable 
 
 Pi is a minimal harness: a ~300-token system prompt, four tools (`read`/`bash`/`edit`/`write`), and zero mid-session injections. DSH ([DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)) is a plugin-based platform: durable sessions, policies, approval chains, and a full prompt-assembly registry.
 
-This plugin gives you both at once: **DSH's engineering shell around Pi's clean engine.** When the plugin is active, the model sees exactly what it would see running `pi` directly in the same working directory — no extra prompt sections, no extra tools, no hidden reminders. DSH's own prompt assembly (`dsh-system-prompt`) and tool surface are bypassed entirely for sessions driven by this factory.
+This plugin gives you both at once: **DSH's engineering shell around Pi's clean engine.** When a session runs on the Pi engine, the model sees exactly what it would see running `pi` directly in the same working directory — no extra prompt sections, no extra tools, no hidden reminders. DSH's own prompt assembly (`dsh-system-prompt`) and tool surface are bypassed entirely for sessions driven by the Pi factory.
 
-It also makes a clean A/B experiment: same frontend, same session format, switch the plugin on/off to compare DSH's native loop against the bare Pi loop.
+It also makes a clean A/B experiment: same frontend, same session format, switch to **Режим PI** (or disable the plugin) to compare DSH's native loop against the bare Pi loop.
 
 ## What changes vs. what doesn't
 
@@ -45,7 +51,7 @@ It also makes a clean A/B experiment: same frontend, same session format, switch
 | Steering | DSH `send(..., 'next-turn' \| 'next-step')` maps to Pi's `steer` — inject instructions mid-run |
 | Session persistence | DSH's session events remain the durable source of truth; a Pi session file is rebuilt from them on every create/resume so the child starts with full history |
 | Approval / permissions | Pi's local-trust model applies — Pi tool calls do not pass through DSH's approval chain |
-| Fallback | Disable this plugin's entry and DSH's own `dsh-agent-loop` becomes active again immediately |
+| Fallback | Disable the `pi` preset/plugin entry and DSH's own `dsh-agent-loop` becomes active again immediately |
 | Attachments | Pasted screenshots and tool-produced images reach Pi as real pixels: `image` blocks are read back through DSH's attachment service (`ctx.attachments.readImage`) and sent as base64 `images` parts on `prompt`/`steer`, and converted to `image` blocks when a session file is rebuilt |
 
 ## Mid-session handoff
@@ -94,38 +100,71 @@ Each delegation spawns a fresh `pi -p <task>` in the parent session's working di
 
 - Node.js ≥ 20
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`npm i -g @earendil-works/pi-coding-agent`) on `PATH` (or pass `piPath`)
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) (`npm i -g @deepseek-ai/dsh`) with a profile exposing `sessions` and `agents` services (the standard frontend assembly)
-- Peer deps: `@deepseek-ai/cordis`, `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-scope`, `@deepseek-ai/dsh-session`
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x** (`@deepseek-ai/cordis` 4.2, `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` 0.3.x) with a profile exposing `sessions`, `sessionData`, `agents` (the standard frontend assembly)
+- Peer deps: `@deepseek-ai/cordis`, `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-scope`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-session-data`
 
 ## Install
 
-`dsh-pi-agent` 0.2.x targets **DSH 0.2.2-rc.3** (`@deepseek-ai/dsh-agent` /
-`dsh-llm` / `dsh-session` / `dsh-scope` / `dsh-subagent` 0.2.x). The 0.1.x line
-targeted DSH 0.1.0-rc.7 and does not load on 0.2.x (`CallId` is now
-`ToolCallId`, `Session.append` takes surface intents, `AgentFactory` gained
-`agents.announce`, the packaged `Inbox`/`AgentModel` moved into the loop).
+`dsh-pi-agent` 0.3.x targets **DSH 0.3.0-rc.2** (`@deepseek-ai/dsh-agent` /
+`dsh-llm` / `dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent`
+0.3.x). The 0.2.x line targeted DSH 0.2.2-rc.3; the 0.1.x line targeted DSH
+0.1.0-rc.7 and does not load on 0.2.x/0.3.x (`sessionData` owns persistence
+handles, `AgentFactory` gained `createFromData`, and the `agentPresets` registry
+drives mode selection).
 
-The GitHub source ships no `dist/` (it is gitignored) and the npm entry is no
-longer published, so build the package yourself:
+The package ships a `dsh.bundle` manifest (`cordis.patch.yml` at its root) and a
+prebuilt `dist/`, so an install needs no profile edit and no local build:
 
 ```bash
-npm install                 # devDependencies are the DSH 0.2.x type packages
-npm run build               # -> dist/
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent
+# or, once published:
+dsh plugin --profile <name> add dsh-pi-agent
+```
+
+The bundle patch inserts the mode-aware `pi-agent` row and adds the **Режим PI**
+preset to the picker. If the profile already carries a manual `- insert:` block
+for `pi-agent` in its own `cordis.patch.yml`, delete it first — two inserts
+would mount two Pi factories.
+
+Pin a commit when you want a fixed snapshot rather than `main`'s head:
+`github:sozercaniekosmosa/dsh-pi-agent#<sha>`.
+
+Building from source is only needed for development:
+
+```bash
+npm install                 # devDependencies are the DSH 0.3.x type packages
+npm run build               # -> dist/ (committed, so this is a refresh)
 npm pack                    # -> dsh-pi-agent-<version>.tgz
 ```
 
-Install the tarball into a profile (do not install from the git URL — the
-packed artifact would contain no `dist/`):
+A self-built tarball installs the same way:
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.2.3.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.0.tgz"
 ```
 
-### Mounting on DSH 0.2.x
+### Mounting on DSH 0.3.x
 
-`ctx.agents.setFactory` accepts exactly **one** factory, and the native
-`agent-loop` row is a required row whose `name` cannot be patched. The swap is
-therefore: disable `agent-loop`, then insert this plugin:
+The bundle patch above covers the default mode-aware deployment. Mounting by
+hand is still supported — `ctx.agents.setFactory` accepts exactly **one**
+factory, so a manual deployment is either the mode-aware row (native loop stays
+on):
+
+```yaml
+- insert:
+    - id: pi-agent
+      name: dsh-pi-agent
+      config:
+        piPath: 'pi'
+        cwd: '/path/to/project'
+        debug: true
+        # presetId: 'pi'
+        # presetName: 'Режим PI'
+        # presetOrder: 5
+        # fallbackEngine: 'native'
+```
+
+…or the legacy Pi-only swap (mode-aware routing off, native loop disabled):
 
 ```yaml
 - id: agent-loop
@@ -135,20 +174,20 @@ therefore: disable `agent-loop`, then insert this plugin:
     - id: pi-agent
       name: dsh-pi-agent
       config:
+        modeAware: false
         piPath: 'pi'
-        cwd: '/path/to/project'
-        debug: true
 ```
 
-Rollback is the inverse: drop the `pi-agent` insert and the `agent-loop`
-disable, then reload — the native loop registers again.
+Rollback is the inverse: drop the `pi-agent` insert (and the `agent-loop`
+disable, if any), then reload — the native loop registers again.
 
 ### Windows
 
-`pi` is installed as `pi.cmd`. Node cannot `spawn` a `.cmd` directly
-(`ENOENT` / `EINVAL`), so the plugin launches it through `cmd.exe` with quoted
-arguments (see `src/spawn-pi.ts`). Point `piPath` at the shim, e.g.
-`C:/Users/<you>/.pi/agent/bin/pi.cmd`.
+`pi` is installed as a `pi.cmd` shim. Node cannot `spawn` a `.cmd` directly
+(`ENOENT` / `EINVAL`), so the plugin launches it through `cmd.exe /d /s /c`
+with one properly quoted command line (`src/spawn-pi.ts`). A bare `piPath: 'pi'`
+stays unquoted so cmd resolves `pi.cmd` through `PATHEXT`; an absolute path
+(e.g. `C:/Users/<you>/.pi/agent/bin/pi.cmd`) is quoted as one token.
 
 ### Diagnostics
 
@@ -163,19 +202,30 @@ Related: the [pi ecosystem](https://github.com/earendil-works/pi) also has [pi-g
 Mount in the profile patch layer (`cordis.patch.yml`):
 
 ```yaml
-# Use the Pi loop for all new sessions.
+# Mode-aware: add the PI preset and route only that preset to Pi.
 - insert:
     - id: pi-agent
       name: 'dsh-pi-agent'
       config:
         piPath: 'pi'                      # or an absolute path
-        cwd: '/path/to/your/project'      # working directory for Pi sessions
+        cwd: '/path/to/your/project'      # fallback working directory
         model: 'anthropic/claude-sonnet-4-5'  # provider/model route
+        presetId: 'pi'
+        presetName: 'Режим PI'
         debug: false
 
-# Fall back to DSH's own loop: disable this entry and re-enable agent-loop.
-# - id: pi-agent
+# Legacy Pi-only: use Pi for every session and disable agent-loop.
+# - id: agent-loop
 #   disabled: true
+# - insert:
+#     - id: pi-agent
+#       name: 'dsh-pi-agent'
+#       config:
+#         modeAware: false
+#         piPath: 'pi'
+
+# Disable just the plugin: disable the pi-agent row (and re-enable agent-loop
+# if you had disabled it for legacy mode).
 ```
 
 ### Config
@@ -183,13 +233,20 @@ Mount in the profile patch layer (`cordis.patch.yml`):
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `piPath` | `string` | `'pi'` | Pi executable; resolved from `PATH` |
-| `cwd` | `string` | `process.cwd()` | Working directory for Pi sessions |
-| `model` | `string` | — | Pi model route (`provider/model`) |
-| `debug` | `boolean` | `false` | Append protocol diagnostics to `/tmp/dsh-pi-agent.log` |
+| `cwd` | `string` | `process.cwd()` | Fallback working directory for Pi sessions (a session's own workspace `cwd` wins) |
+| `model` | `string` | — | Pi model route (`provider/model`); a session's own model selection wins |
+| `debug` | `boolean` | `false` | Append protocol diagnostics to `<os tmpdir>/dsh-pi-agent.log` |
+| `modeAware` | `boolean` | `true` | Route only the `pi` preset to Pi; `false` = Pi for every session |
+| `presetId` | `string` | `'pi'` | Preset id added to the agent-preset roster |
+| `presetName` | `string` | `'Режим PI'` | Preset display name in the mode picker |
+| `presetDescription` | `string` | built-in | Preset description shown in the picker |
+| `presetOrder` | `number` | `5` | Preset sort order |
+| `registerPreset` | `boolean` | `true` | Add the preset to the picker |
+| `fallbackEngine` | `'native' \| 'pi'` | `'native'` | Engine for sessions that name no preset |
 
 ## Debugging
 
-Set `debug: true` (or mount with a `logger`): every RPC command, event, child-process exit, and factory lifecycle step is appended to `/tmp/dsh-pi-agent.log`. Pi's own stderr is forwarded into the same log.
+Set `debug: true` (or mount with a `logger`): every RPC command, event, child-process exit, and factory lifecycle step is appended to `<os tmpdir>/dsh-pi-agent.log`. Pi's own stderr is forwarded into the same log.
 
 ## License
 

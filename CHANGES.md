@@ -1,8 +1,88 @@
 # Changes relative to upstream (Micheleww/dsh-pi-agent)
 
-Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.2.2-rc.3**
-(`@deepseek-ai/cordis` 4.1, `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-scope`,
-`dsh-subagent`, `dsh-session-persistence` 0.2.2-rc.3).
+Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
+(`@deepseek-ai/cordis` 4.2, `dsh-agent`, `dsh-llm`, `dsh-session`,
+`dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
+0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
+
+## DSH 0.3.x port and mode-aware routing (0.3.0)
+
+### Mode-aware preset routing (default)
+
+- New `src/mode.ts`: registers a `pi` Agent preset in `agentPresets` and wraps
+  the native `agent-loop` factory with a dispatcher. Sessions created with
+  `meta.agentPreset === 'pi'` run on Pi; every other preset delegates to DSH's
+  own loop. The native `agent-loop` row must stay enabled.
+- `installModeDispatcher` patches `createAgent`, `resume`, and the new
+  `createFromData` entry points, binds the original methods before wrapping,
+  and restores the original descriptors on dispose.
+- Resume preset lookup uses the 0.3 `sessionData.open(id, { mode: 'read' })`
+  API instead of the removed persistence stat/read handle API.
+- `apply()` installs synchronously when `agentLoop` is already active (avoids
+  a race with startup plugins such as the headless runner that also await the
+  loader), and falls back to `loader.await()` otherwise.
+- Legacy Pi-only mode remains available with `modeAware: false` (or when no
+  native `agent-loop` row is present). New config keys: `modeAware`,
+  `presetId`, `presetName`, `presetDescription`, `presetOrder`,
+  `registerPreset`, `fallbackEngine`.
+
+### SessionData / AgentFactory 0.3 API
+
+- `src/factory.ts` now uses `ctx.sessionData.create()` / `ctx.sessionData.open()`
+  and `ctx.sessions.prepare(data, { mode })`; the removed `sessionPersistence`
+  handle read/append flow is gone (`sessionPersistence` is only checked for
+  presence before resume).
+- Implements `AgentFactory.createFromData()` for forks/handover data; closes
+  the acquired data on every failure path and on agent teardown.
+- Publication order follows `dsh-agent-loop` 0.3: flush unstored seed/closer
+  data, enter/announce the Session, run `setup(agent.ctx, agent)` (so setup may
+  append durable events such as `agent-preset/selected`), then enter/announce
+  the Agent.
+- `inject` now includes `sessionData`; `@deepseek-ai/dsh-session-data` was
+  added to peer/dev dependencies and `dsh-subagent`/`dsh-session` etc. are
+  aligned to 0.3.0-rc.2.
+
+### Bundle manifest
+
+- `package.json` ships `dsh.manifestVersion: 1` + `dsh.bundle.patch:
+  ./cordis.patch.yml` and includes the patch in `files`, so
+  `dsh plugin add github:sozercaniekosmosa/dsh-pi-agent` installs the bundle
+  and adds **Режим PI** to the picker without manual profile edits.
+- `cordis.patch.yml` inserts the mode-aware `pi-agent` row with `piPath: 'pi'`
+  and documents the optional config keys.
+
+### Multi-turn settle race fix (0.3.0)
+
+- `src/pi-agent.ts` now settles a turn only on Pi's `agent_settled` event.
+  Settling on `agent_end` as well allowed a late `agent_settled` from the
+  previous run to resolve the next turn's wait before its events arrived,
+  dropping the second turn's assistant/tool events. Verified with a two-turn
+  bash tool-loop harness plus history handoff and a resumed Pi child.
+
+### Windows spawn fix (0.3.0)
+
+- `src/spawn-pi.ts` now invokes `cmd.exe /d /s /c` with one fully quoted,
+  verbatim command line (`windowsVerbatimArguments: true`) instead of letting
+  Node's `shell: true` wrap an already-quoted command line. The old form
+  stripped the outer quotes and broke `pi.cmd`'s `%~dp0` lookup on Windows.
+- Bare `pi` stays unquoted so cmd resolves `pi.cmd` via `PATHEXT`; absolute
+  paths with spaces are quoted as a whole token.
+- Both `rpc-client.ts` and `subagent.ts` pass `windowsVerbatimArguments`.
+
+### Verification
+
+- `npm run typecheck` against the DSH 0.3.0-rc.2 type packages.
+- Real DSH 0.3 headless profile (`dsh-base` + `dsh-headless` + the built
+  bundle tarball): plugin load, native-loop dispatcher install, preset
+  registration, `createAgent` through the Pi factory, `pi --mode rpc` child
+  spawn on Windows, streamed assistant output, session persistence, and clean
+  child exit all verified end to end.
+
+## 0.2.x line
+
+Upstream targeted **DSH 0.1.0-rc.7**. The 0.2.x line was ported to **DSH
+0.2.2-rc.3** (`@deepseek-ai/cordis` 4.1, `dsh-agent`, `dsh-llm`, `dsh-session`,
+`dsh-scope`, `dsh-subagent`, `dsh-session-persistence` 0.2.2-rc.3).
 
 ## Mounting
 

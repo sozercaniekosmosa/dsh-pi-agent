@@ -2,18 +2,20 @@
  * dsh-pi-agent — DeepSeek Harness plugin that runs the Pi coding agent loop
  * inside DSH's frontend.
  *
- * The plugin registers an `AgentFactory` through `ctx.agents.setFactory`, so
- * every new session the frontend creates is driven by a headless
- * `pi --mode rpc` child process instead of DSH's own `dsh-agent-loop`.
+ * Two forms:
  *
- * Pluggable by configuration: the default loop stays registered underneath;
- * disable this plugin's entry (or remove the profile patch that inserts it)
- * and DSH's own loop is active again immediately.
+ * - **Mode-aware (default).** The plugin registers a `pi` Agent preset next to
+ *   the shipped modes and wraps the native `agent-loop` factory. A session
+ *   created under the `pi` mode runs on a headless `pi --mode rpc` child;
+ *   every other mode (Standard, PTC, Minimal, Creator, …) keeps DSH's own
+ *   loop. The native `agent-loop` row must stay enabled.
+ * - **Legacy Pi-only.** With `modeAware: false` — or when the native loop row
+ *   is disabled — the plugin registers the Pi factory directly, so every
+ *   session runs on Pi.
  *
  * Mount in the profile patch layer (cordis.patch.yml):
  *
  * ```yaml
- * # Use the Pi loop for all new sessions.
  * - insert:
  *     - id: pi-agent
  *       name: 'dsh-pi-agent'
@@ -21,9 +23,10 @@
  *         piPath: 'pi'                      # or an absolute path
  *         cwd: '/path/to/your/project'
  *         model: 'provider/model'           # e.g. anthropic/claude-sonnet-4-5
- * # Fall back to DSH's own loop: disable this entry and re-enable agent-loop.
- * # - id: pi-agent
- * #   disabled: true
+ *         # presetName: 'Режим PI'          # roster label
+ *         # presetId: 'pi'                  # preset identity
+ *         # registerPreset: true            # add the mode to the picker
+ *         # modeAware: true                 # false = Pi for every session
  * ```
  */
 import { appendFileSync } from 'node:fs';
@@ -31,14 +34,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import z from '@deepseek-ai/schemastery';
 import { PiAgentFactory } from "./factory.js";
+import { afterLoaderSettles, installModeDispatcher, nativeAgentFactory, registerPiPreset, } from "./mode.js";
 export { buildPiSessionFile } from "./history.js";
+export { getService, installModeDispatcher, ModeAwareAgentFactory, nativeAgentFactory, registerPiPreset, } from "./mode.js";
 export const name = 'pi-agent';
-export const inject = ['sessions', 'agents'];
+export const inject = ['sessions', 'agents', 'sessionData'];
 export const Config = z.object({
     piPath: z.string(),
     cwd: z.string(),
     model: z.string(),
     debug: z.boolean(),
+    modeAware: z.boolean(),
+    presetId: z.string(),
+    presetName: z.string(),
+    presetDescription: z.string(),
+    presetOrder: z.number(),
+    registerPreset: z.boolean(),
+    fallbackEngine: z.union([z.const('pi'), z.const('native')]),
 });
 export function apply(ctx, config) {
     const debug = config.debug === true;
@@ -59,8 +71,49 @@ export function apply(ctx, config) {
             trace(`[pi] ${line}`);
         };
         const factory = new PiAgentFactory({ piPath: config.piPath, cwd, model: config.model, logger, trace }, ctx);
-        ctx.agents.setFactory(factory);
-        trace('factory registered (pi loop active)');
+        // Legacy form: one factory for every session. Kept for deployments that
+        // disable the native agent-loop row and genuinely want Pi everywhere.
+        if (config.modeAware === false) {
+            ctx.agents.setFactory(factory);
+            trace('factory registered (pi loop active for every session)');
+            return;
+        }
+        const presetId = config.presetId ?? 'pi';
+        const install = (native) => {
+            if (native === undefined) {
+                // No native loop to share the process with. The mode picker cannot
+                // switch engines here, so keep the old Pi-only behavior.
+                ctx.agents.setFactory(factory);
+                trace('native agent-loop absent; falling back to Pi for every session');
+                return;
+            }
+            installModeDispatcher(ctx, {
+                piPresetId: presetId,
+                fallback: config.fallbackEngine ?? 'native',
+                pi: factory,
+                trace,
+            });
+            if (config.registerPreset !== false) {
+                void registerPiPreset(ctx, {
+                    id: presetId,
+                    name: config.presetName ?? 'Режим PI',
+                    description: config.presetDescription
+                        ?? 'Запускает сессию на движке Pi (pi --mode rpc). Другие режимы используют стандартный движок DSH.',
+                    order: config.presetOrder ?? 5,
+                    trace,
+                });
+            }
+            trace(`mode-aware routing active (preset '${presetId}')`);
+        };
+        // Install synchronously when the native loop row is already active: other
+        // startup plugins (e.g. the headless runner) await the loader and may
+        // create a session in the same tick the loader settles.
+        const immediate = nativeAgentFactory(ctx);
+        if (immediate !== undefined) {
+            install(immediate);
+            return;
+        }
+        afterLoaderSettles(ctx, install, trace);
     }
     catch (error) {
         trace(`apply failed: ${String(error)}`);

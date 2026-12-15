@@ -608,9 +608,11 @@ export class PiAgent {
                 this.session.append('tool/result', { turn: this.turn, step: this.step, message }, { surfaceOp: 'append', ...(callSeq !== undefined ? { sourceEventSeqs: [callSeq] } : {}) });
                 return;
             }
-            case 'agent_settled':
-            case 'agent_end': {
-                // The run is finished; settle waiters in case either signal was missed.
+            case 'agent_settled': {
+                // Only `agent_settled` marks the end of a run. `agent_end` can arrive
+                // slightly before it, and settling on `agent_end` lets a stale
+                // `agent_settled` from the previous turn resolve the next turn's wait
+                // before the new run's events even start.
                 const resolvers = this.settleResolvers.splice(0);
                 for (const resolve of resolvers)
                     resolve();

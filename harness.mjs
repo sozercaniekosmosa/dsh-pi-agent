@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { PiAgent } from './dist/pi-agent.js'
 import { PiRpcClient } from './dist/rpc-client.js'
@@ -19,16 +18,25 @@ ctx.on('agent/assistant-stream', (payload) => {
   frames.push(payload.frame)
 })
 
-const id = SessionId(`harness-${Date.now().toString(36)}`)
-const session = Session.create(id, undefined, {
-  version: 4,
+const id = `harness-${Date.now().toString(36)}`
+// Minimal event-sourced Session stand-in: PiAgent only needs append() and
+// snapshotEvents(); the real DSH integration is tested by booting a profile.
+const events = []
+const session = {
   id,
-  createdAt: Date.now(),
-  cwd,
-  isSeeded: false,
-})
+  header: { version: 4, id, createdAt: Date.now(), cwd, isSeeded: false },
+  get seq() { return events.length },
+  append(type, data, opts) {
+    const event = { type, seq: events.length, time: Date.now(), data, ...(opts ?? {}) }
+    events.push(event)
+    return event
+  },
+  snapshotEvents(from = 0, to = events.length) { return events.slice(from, to) },
+}
 
-const rpc = new PiRpcClient({ cwd, piPath: 'C:/Users/Magistr/.pi/agent/bin/pi.cmd', logger: () => {} })
+const piPath = process.env.PI_PATH ?? 'pi'
+const rpcLog = process.env.DEBUG ? (line) => console.error('[rpc]', line) : () => {}
+const rpc = new PiRpcClient({ cwd, piPath, logger: rpcLog })
 const agent = new PiAgent({ ctx, session, agentOptions: {}, rpc, cwd })
 
 const ask = (text) => agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
@@ -57,13 +65,8 @@ console.log('\n=== STREAM FRAMES ===')
 console.log(`total=${frames.length} start=${frames.filter((f) => f.type === 'start').length} chunk=${frames.filter((f) => f.type === 'chunk').length} end=${frames.filter((f) => f.type === 'end').length}`)
 console.log('outcomes:', [...new Set(frames.filter((f) => f.type === 'end').map((f) => JSON.stringify(f.outcome)))].join(' '))
 
-console.log('\n=== DERIVED MESSAGES ===')
-for (const message of session.deriveMessages()) {
-  console.log(message.role.padEnd(9), JSON.stringify(message.content).slice(0, 140))
-}
-
 console.log('\n=== HISTORY HANDOFF ===')
-const filePath = buildPiSessionFile({
+const filePath = await buildPiSessionFile({
   session,
   cwd,
   filePath: join(tmpdir(), `pi-handoff-${Date.now().toString(36)}.jsonl`),
@@ -76,7 +79,7 @@ for (const line of lines) console.log(line.slice(0, 170))
 console.log('\n=== RESUME CHILD (loads the rebuilt file) ===')
 const resumed = new PiRpcClient({
   cwd,
-  piPath: 'C:/Users/Magistr/.pi/agent/bin/pi.cmd',
+  piPath,
   sessionFile: filePath,
   logger: (line) => console.log('[resume-rpc]', line.slice(0, 160)),
 })
