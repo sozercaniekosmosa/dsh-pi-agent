@@ -79,7 +79,14 @@ export function apply(ctx, config) {
             return;
         }
         const presetId = config.presetId ?? 'pi';
+        let installed = false;
+        try {
+            ctx.effect(() => () => { trace('plugin context disposed'); }, 'pi-mode.lifecycle');
+        }
+        catch { /* lifecycle trace is best-effort */ }
         const install = (native) => {
+            if (installed)
+                return;
             try {
                 ctx.fiber.assertActive();
             }
@@ -88,6 +95,8 @@ export function apply(ctx, config) {
                 trace('context inactive; skipping mode setup');
                 return;
             }
+            installed = true;
+            trace(`installing mode setup native=${native === undefined ? 'absent' : 'present'}`);
             if (native === undefined) {
                 // No native loop to share the process with. The mode picker cannot
                 // switch engines here, so keep the old Pi-only behavior.
@@ -121,7 +130,26 @@ export function apply(ctx, config) {
             install(immediate);
             return;
         }
-        afterLoaderSettles(ctx, install, trace);
+        // Otherwise react as soon as the native `agentLoop` service is published.
+        // This is earlier and more reliable than waiting for the whole loader tree
+        // to settle (desktop boot may dispose a short-lived startup context).
+        try {
+            const inject = ctx.inject;
+            if (typeof inject === 'function') {
+                inject.call(ctx, ['agentLoop'], () => {
+                    trace('agentLoop service became available');
+                    install(nativeAgentFactory(ctx));
+                });
+            }
+        }
+        catch (error) {
+            trace(`agentLoop inject wait failed: ${String(error)}`);
+        }
+        // Legacy fallback: no native loop row at all, or service never appeared.
+        afterLoaderSettles(ctx, (native) => {
+            trace(`loader settled native=${native === undefined ? 'absent' : 'present'}`);
+            install(native);
+        }, trace);
     }
     catch (error) {
         trace(`apply failed: ${String(error)}`);
