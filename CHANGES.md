@@ -5,6 +5,22 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
 `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
 0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
 
+## 0.3.1
+
+### Fix: missing PI preset on DSH 0.3.0-rc.5 desktop boot
+
+- The mode-aware preset registration no longer assumes `agentPresets` is
+  already published when `agentLoop` appears. `apply()` now waits for both
+  services and registers the `pi` preset as soon as the registry is available,
+  retrying through `ctx.inject(['agentPresets'])` and after the loader settles.
+- Previously the desktop composition could publish `agentLoop` first; the
+  plugin installed the dispatcher, saw no `agentPresets`, logged nothing and
+  never tried again. If the profile had `selectedDefault: pi` (for example from
+  an earlier manual setup), every new session failed with `agent-preset/not-found`
+  and DSH could not create sessions.
+- Peer requirements now use prerelease-safe upper bounds (`<0.4.0-0`) so a
+  future `0.4.0-rc.*` runtime is not accepted accidentally.
+
 ## DSH 0.3.x port and mode-aware routing (0.3.0)
 
 ### Mode-aware preset routing (default)

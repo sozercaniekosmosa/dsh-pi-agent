@@ -34,7 +34,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import z from '@deepseek-ai/schemastery';
 import { PiAgentFactory } from "./factory.js";
-import { afterLoaderSettles, installModeDispatcher, nativeAgentFactory, registerPiPreset, } from "./mode.js";
+import { afterLoaderSettles, getService, installModeDispatcher, nativeAgentFactory, registerPiPreset, } from "./mode.js";
 export { buildPiSessionFile } from "./history.js";
 export { getService, installModeDispatcher, ModeAwareAgentFactory, nativeAgentFactory, registerPiPreset, } from "./mode.js";
 export const name = 'pi-agent';
@@ -80,10 +80,45 @@ export function apply(ctx, config) {
         }
         const presetId = config.presetId ?? 'pi';
         let installed = false;
+        let nativeReady = false;
+        let presetStarted = false;
         try {
             ctx.effect(() => () => { trace('plugin context disposed'); }, 'pi-mode.lifecycle');
         }
         catch { /* lifecycle trace is best-effort */ }
+        const startPreset = () => {
+            if (!nativeReady || config.registerPreset === false || presetStarted)
+                return;
+            // The desktop composition may publish `agentLoop` before the preset
+            // registry has finished initializing. Do not drop the registration in
+            // that window: wait for `agentPresets` and register as soon as it exists.
+            if (getService(ctx, 'agentPresets') === undefined)
+                return;
+            presetStarted = true;
+            void registerPiPreset(ctx, {
+                id: presetId,
+                name: config.presetName ?? 'Режим PI',
+                description: config.presetDescription
+                    ?? 'Запускает сессию на движке Pi (pi --mode rpc). Другие режимы используют стандартный движок DSH.',
+                order: config.presetOrder ?? 5,
+                trace,
+            }).catch((error) => {
+                trace(`PI mode preset registration failed: ${String(error)}`);
+            });
+        };
+        const injectService = (service, callback) => {
+            try {
+                const inject = ctx.inject;
+                if (typeof inject === 'function') {
+                    inject.call(ctx, [service], callback);
+                    return;
+                }
+            }
+            catch (error) {
+                trace(`${service} inject wait failed: ${String(error)}`);
+            }
+            callback();
+        };
         const install = (native) => {
             if (installed)
                 return;
@@ -110,18 +145,16 @@ export function apply(ctx, config) {
                 pi: factory,
                 trace,
             });
-            if (config.registerPreset !== false) {
-                void registerPiPreset(ctx, {
-                    id: presetId,
-                    name: config.presetName ?? 'Режим PI',
-                    description: config.presetDescription
-                        ?? 'Запускает сессию на движке Pi (pi --mode rpc). Другие режимы используют стандартный движок DSH.',
-                    order: config.presetOrder ?? 5,
-                    trace,
-                });
-            }
+            nativeReady = true;
+            startPreset();
             trace(`mode-aware routing active (preset '${presetId}')`);
         };
+        if (config.registerPreset !== false) {
+            injectService('agentPresets', () => {
+                trace('agentPresets service became available');
+                startPreset();
+            });
+        }
         // Install synchronously when the native loop row is already active: other
         // startup plugins (e.g. the headless runner) await the loader and may
         // create a session in the same tick the loader settles.
@@ -133,22 +166,15 @@ export function apply(ctx, config) {
         // Otherwise react as soon as the native `agentLoop` service is published.
         // This is earlier and more reliable than waiting for the whole loader tree
         // to settle (desktop boot may dispose a short-lived startup context).
-        try {
-            const inject = ctx.inject;
-            if (typeof inject === 'function') {
-                inject.call(ctx, ['agentLoop'], () => {
-                    trace('agentLoop service became available');
-                    install(nativeAgentFactory(ctx));
-                });
-            }
-        }
-        catch (error) {
-            trace(`agentLoop inject wait failed: ${String(error)}`);
-        }
+        injectService('agentLoop', () => {
+            trace('agentLoop service became available');
+            install(nativeAgentFactory(ctx));
+        });
         // Legacy fallback: no native loop row at all, or service never appeared.
         afterLoaderSettles(ctx, (native) => {
             trace(`loader settled native=${native === undefined ? 'absent' : 'present'}`);
             install(native);
+            startPreset();
         }, trace);
     }
     catch (error) {
