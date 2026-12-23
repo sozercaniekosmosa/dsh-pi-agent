@@ -4,9 +4,10 @@
 
 > **This is a port.** The original plugin by [@Micheleww](https://github.com/Micheleww)
 > ([Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)) targeted DSH
-> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.3.0-rc.2**, with
-> mode-aware preset routing, a Windows launch fix, durable inbox/persistence
-> wiring, and `dist/` committed so a `git` install works out of the box. See
+> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.3.x** (verified on 0.3.0-rc.2 and 0.3.0-rc.5), with
+> mode-aware preset routing, a Windows launch fix, race-free startup preset
+> registration, durable inbox/persistence wiring, and `dist/` committed so a
+> `git` install works out of the box. See
 > [CHANGES.md](CHANGES.md) for the full diff summary.
 
 Run the [Pi coding agent](https://github.com/earendil-works/pi) ([`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)) as the agent loop inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) ([`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)): a DSH `Agent` plugin that drives a headless `pi --mode rpc` child process, so DSH's frontend — session log, hooks, presets, web UI — works unchanged.
@@ -107,7 +108,8 @@ Each delegation spawns a fresh `pi -p <task>` in the parent session's working di
 
 ## Install
 
-`dsh-pi-agent` 0.3.x targets **DSH 0.3.0-rc.2** (`@deepseek-ai/dsh-agent` /
+`dsh-pi-agent` 0.3.x targets **DSH 0.3.x** (verified on 0.3.0-rc.5; the
+`@deepseek-ai/dsh-agent` /
 `dsh-llm` / `dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent`
 0.3.x). The 0.2.x line targeted DSH 0.2.2-rc.3; the 0.1.x line targeted DSH
 0.1.0-rc.7 and does not load on 0.2.x/0.3.x (`sessionData` owns persistence
@@ -118,15 +120,22 @@ The package ships a `dsh.bundle` manifest (`cordis.patch.yml` at its root) and a
 prebuilt `dist/`, so an install needs no profile edit and no local build:
 
 ```bash
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent
-# or, once published:
-dsh plugin --profile <name> add dsh-pi-agent
+dsh plugin --profile <name> add dsh-pi-agent@0.3.1
+# or directly from GitHub:
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#b34573d
 ```
 
 The bundle patch inserts the mode-aware `pi-agent` row and adds the **Режим PI**
 preset to the picker. If the profile already carries a manual `- insert:` block
 for `pi-agent` in its own `cordis.patch.yml`, delete it first — two inserts
 would mount two Pi factories.
+
+> **Default preset note.** Do not set `selectedDefault: pi` in
+> `agent-preset-registry` if the plugin may be disabled or uninstalled: with no
+> registered `pi` preset DSH cannot create new sessions. Keep the standard
+> default and pick **Режим PI** from the mode picker. `0.3.1` registers the
+> preset even when `agentPresets` appears after `agentLoop`, but that cannot
+> cover a removed plugin with a stale `selectedDefault: pi`.
 
 Pin a commit when you want a fixed snapshot rather than `main`'s head:
 `github:sozercaniekosmosa/dsh-pi-agent#<sha>`.
@@ -142,7 +151,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 A self-built tarball installs the same way:
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.0.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.1.tgz"
 ```
 
 ### Mounting on DSH 0.3.x

@@ -4,8 +4,8 @@
 
 > **这是一个移植版。** 原插件由 [@Micheleww](https://github.com/Micheleww)
 > 开发（[Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)），面向 DSH
-> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.3.0-rc.2** 的版本，带模式感知（mode-aware）
-> 预设路由、Windows 启动修复、可靠的 inbox/持久化接线，并提交了 `dist/`，使 `git`
+> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.3.x**（已在 0.3.0-rc.2 与 0.3.0-rc.5 上验证）的版本，带模式感知（mode-aware）
+> 预设路由、Windows 启动修复、无竞态的启动预设注册、可靠的 inbox/持久化接线，并提交了 `dist/`，使 `git`
 > 安装开箱即用。完整差异摘要见 [CHANGES.md](CHANGES.md)。
 
 把 [Pi coding agent](https://github.com/earendil-works/pi)（npm 包 [`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)）作为 agent loop 跑在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（npm 包 [`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)）里：一个 DSH `Agent` 插件，驱动无头模式的 `pi --mode rpc` 子进程，DSH 前端（会话日志、hooks、预设、Web UI）无需任何改动即可使用。
@@ -102,7 +102,7 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 
 ## 安装
 
-`dsh-pi-agent` 0.3.x 面向 **DSH 0.3.0-rc.2**（`@deepseek-ai/dsh-agent` /
+`dsh-pi-agent` 0.3.x 面向 **DSH 0.3.x**（已在 0.3.0-rc.5 上验证；`@deepseek-ai/dsh-agent` /
 `dsh-llm` / `dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent`
 0.3.x）。0.2.x 系列面向 DSH 0.2.2-rc.3；0.1.x 系列面向 DSH 0.1.0-rc.7，无法在
 0.2.x/0.3.x 上加载（`sessionData` 持有持久化句柄，`AgentFactory` 新增了
@@ -112,14 +112,20 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 `dist/`，因此安装无需修改 profile，也无需本地构建：
 
 ```bash
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent
-# 发布到 npm 之后也可以：
-dsh plugin --profile <name> add dsh-pi-agent
+dsh plugin --profile <name> add dsh-pi-agent@0.3.1
+# 或直接从 GitHub 安装：
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#b34573d
 ```
 
 bundle patch 会插入模式感知的 `pi-agent` 行，并把 **Режим PI** 预设加入选择器。
 如果 profile 自己的 `cordis.patch.yml` 里已经有针对 `pi-agent` 的手写
 `- insert:` 块，请先删除——两个 insert 会挂载两个 Pi 工厂。
+
+> **默认预设注意。** 如果插件可能被停用或卸载，不要在 `agent-preset-registry`
+> 中设置 `selectedDefault: pi`：没有已注册的 `pi` 预设时，DSH 将无法创建新会话。
+> 建议保留标准默认预设，在模式选择器中选择 **Режим PI**。`0.3.1` 已能在
+> `agentPresets` 晚于 `agentLoop` 出现时正确注册预设，但这无法覆盖插件已被移除
+> 而配置仍残留 `selectedDefault: pi` 的情况。
 
 想要固定快照而不是跟随 `main` 头指针时，可以钉住某个提交：
 `github:sozercaniekosmosa/dsh-pi-agent#<sha>`。
@@ -135,7 +141,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 自己打包的 tarball 安装方式相同：
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.0.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.1.tgz"
 ```
 
 ### 在 DSH 0.3.x 上挂载

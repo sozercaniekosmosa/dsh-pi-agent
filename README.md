@@ -4,9 +4,10 @@
 
 > **Это порт.** Оригинальный плагин от [@Micheleww](https://github.com/Micheleww)
 > ([Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)) был рассчитан на DSH
-> 0.1.0-rc.7. Этот репозиторий — тот же плагин, портированный на **DSH 0.3.0-rc.2**, с
-> маршрутизацией по пресетам (mode-aware), исправлением запуска в Windows, надёжной
-> привязкой inbox/персистентности и закоммиченной `dist/`, чтобы установка из `git`
+> 0.1.0-rc.7. Этот репозиторий — тот же плагин, портированный на **DSH 0.3.x** (проверено на 0.3.0-rc.2 и 0.3.0-rc.5), с
+> маршрутизацией по пресетам (mode-aware), исправлением запуска в Windows и
+> регистрацией пресета без гонки при старте, надёжной привязкой
+> inbox/персистентности и закоммиченной `dist/`, чтобы установка из `git`
 > работала из коробки. Полная сводка изменений — в [CHANGES.md](CHANGES.md).
 
 Запускайте [Pi coding agent](https://github.com/earendil-works/pi) ([`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)) как agent loop внутри [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) ([`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)): это плагин DSH `Agent`, который управляет дочерним процессом `pi --mode rpc` в headless-режиме, так что фронтенд DSH — журнал сессии, хуки, пресеты, веб-UI — работает без изменений.
@@ -103,7 +104,8 @@ Pi — минималистичный harness: системный промпт ~
 
 ## Установка
 
-`dsh-pi-agent` 0.3.x рассчитан на **DSH 0.3.0-rc.2** (`@deepseek-ai/dsh-agent` /
+`dsh-pi-agent` 0.3.x рассчитан на **DSH 0.3.x** (проверено на 0.3.0-rc.5; пакеты
+`@deepseek-ai/dsh-agent` /
 `dsh-llm` / `dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent`
 0.3.x). Линейка 0.2.x была рассчитана на DSH 0.2.2-rc.3; линейка 0.1.x — на DSH
 0.1.0-rc.7 и не загружается на 0.2.x/0.3.x (`sessionData` владеет дескрипторами
@@ -115,15 +117,23 @@ Pi — минималистичный harness: системный промпт ~
 собирать локально:
 
 ```bash
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent
-# или, после публикации:
-dsh plugin --profile <name> add dsh-pi-agent
+dsh plugin --profile <name> add dsh-pi-agent@0.3.1
+# или напрямую из GitHub:
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#b34573d
 ```
 
 Патч бандла вставляет mode-aware строку `pi-agent` и добавляет пресет **Режим PI**
 в список выбора. Если в профиле уже есть ручной блок `- insert:` для `pi-agent`
 в его собственном `cordis.patch.yml`, сначала удалите его — два insert'а
 смонтируют две фабрики Pi.
+
+> **Важно про пресет по умолчанию.** Не задавайте в `agent-preset-registry`
+> `selectedDefault: pi`, если плагин может быть отключён или удалён: без
+> зарегистрированного пресета `pi` DSH не сможет создавать новые сессии.
+> Надёжнее оставить стандартный пресет по умолчанию и выбирать **Режим PI** в
+> списке режимов. В `0.3.1` плагин регистрирует пресет даже если сервис
+> `agentPresets` появляется позже `agentLoop`, но это не спасает от удаления
+> самого плагина при сохранённом `selectedDefault: pi`.
 
 Чтобы зафиксировать снимок вместо верхушки `main`, укажите коммит:
 `github:sozercaniekosmosa/dsh-pi-agent#<sha>`.
@@ -139,7 +149,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 Самостоятельно собранный tarball устанавливается так же:
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.0.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.1.tgz"
 ```
 
 ### Ручное монтирование на DSH 0.3.x

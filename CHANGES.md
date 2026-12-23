@@ -20,6 +20,9 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
   and DSH could not create sessions.
 - Peer requirements now use prerelease-safe upper bounds (`<0.4.0-0`) so a
   future `0.4.0-rc.*` runtime is not accepted accidentally.
+- Documentation now states DSH 0.3.x support (verified on 0.3.0-rc.2 and
+  0.3.0-rc.5), includes the npm install command, and warns against leaving a
+  stale `selectedDefault: pi` in a profile when the plugin may be removed.
 
 ## DSH 0.3.x port and mode-aware routing (0.3.0)
 

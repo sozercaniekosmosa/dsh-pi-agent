@@ -18,7 +18,8 @@
   },
   "files": [
     "dist",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "assets"
   ],
   "keywords": [
     "deepseek-harness",
@@ -81,5 +82,6 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
-  }
+  },
+  "icon": "assets/icon.png"
 }
