@@ -61,7 +61,19 @@ export {
 
 export const name = 'pi-agent'
 
-export const inject = ['sessions', 'agents', 'sessionData']
+// Mirror the native agent-loop's service declarations: an Agent scope created
+// under this plugin inherits these injects, so host plugins that extend an
+// agent scope (for example dsh-cua) can read `tools` / `systemPrompt` through
+// the Agent's ctx exactly as they do for DSH's own loop.
+export const inject = [
+  'sessions',
+  'agents',
+  'sessionData',
+  'tools',
+  'systemPrompt',
+  'llm',
+  'sessionProjections',
+]
 
 export interface Config {
   /** Pi executable; defaults to `pi` on PATH. */

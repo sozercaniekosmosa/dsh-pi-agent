@@ -5,6 +5,22 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
 `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
 0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
 
+## 0.3.2
+
+### Fix: PI sessions failed when `dsh-cua` was enabled
+
+- `src/index.ts`: the plugin context now declares the same host services as
+  the native `agent-loop` (`tools`, `systemPrompt`, `llm`, `sessionProjections`,
+  plus the existing `sessions`, `agents`, `sessionData`). The Agent's scoped
+  context inherits these declarations, matching DSH's native loop.
+- Without them, `dsh-cua`'s `agent/created` listener failed for `pi` preset
+  sessions with `Error: cannot get property "tools" without inject` while
+  trying to register its program-mode tool scope. Session creation rolled back
+  and the UI showed "failed to create new session", leaving empty session
+  headers behind.
+- Verified against the full desktop composition with `dsh-cua` enabled and
+  `selectedDefault: pi`: `session/create` now succeeds with preset `pi`.
+
 ## 0.3.1
 
 ### Fix: missing PI preset on DSH 0.3.0-rc.5 desktop boot

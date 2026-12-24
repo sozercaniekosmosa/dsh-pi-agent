@@ -38,7 +38,19 @@ import { afterLoaderSettles, getService, installModeDispatcher, nativeAgentFacto
 export { buildPiSessionFile } from "./history.js";
 export { getService, installModeDispatcher, ModeAwareAgentFactory, nativeAgentFactory, registerPiPreset, } from "./mode.js";
 export const name = 'pi-agent';
-export const inject = ['sessions', 'agents', 'sessionData'];
+// Mirror the native agent-loop's service declarations: an Agent scope created
+// under this plugin inherits these injects, so host plugins that extend an
+// agent scope (for example dsh-cua) can read `tools` / `systemPrompt` through
+// the Agent's ctx exactly as they do for DSH's own loop.
+export const inject = [
+    'sessions',
+    'agents',
+    'sessionData',
+    'tools',
+    'systemPrompt',
+    'llm',
+    'sessionProjections',
+];
 export const Config = z.object({
     piPath: z.string(),
     cwd: z.string(),
