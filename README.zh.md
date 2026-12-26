@@ -10,7 +10,7 @@
 | --- | --- |
 | ![主界面中的 PI 模式](https://raw.githubusercontent.com/sozercaniekosmosa/dsh-pi-agent/main/assets/screenshot-1.png) | ![选择 PI 模式](https://raw.githubusercontent.com/sozercaniekosmosa/dsh-pi-agent/main/assets/screenshot-2.png) |
 
-**PI 模式**是 DeepSeek Harness 中新增的代理插件。使用该预设创建的会话由 Pi coding agent（`pi --mode rpc`）执行；DSH 的其他模式（Standard、PTC 等）继续使用 DSH 原生引擎。
+**PI 模式**是 DeepSeek Harness 中新增的代理插件。使用该模式创建的会话由 Pi coding agent（`pi --mode rpc`）执行；DSH 的其他模式（Standard、PTC 等）继续使用 DSH 原生引擎。
 
 ## 功能
 
@@ -32,7 +32,7 @@
    ```bash
    pi --version
    ```
-   如果找不到 `pi`，请把 npm 全局目录加入 `PATH`，或在插件配置中指定 `piPath`。
+   如果找不到 `pi`，请把 npm 全局可执行文件目录加入 `PATH`，或在插件配置中指定 `piPath`。
 3. 在 DSH 中安装插件：
    ```bash
    dsh plugin --profile <name> add dsh-pi-agent@0.3.3

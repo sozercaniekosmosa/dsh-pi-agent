@@ -43,9 +43,9 @@ On every create/resume the plugin rebuilds a Pi session file from DSH's durable 
 
 Pi is a minimal harness: a ~300-token system prompt, four tools (`read`/`bash`/`edit`/`write`), and zero mid-session injections. DSH ([DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)) is a plugin-based platform: durable sessions, policies, approval chains, and a full prompt-assembly registry.
 
-This plugin gives you both at once: **DSH's engineering shell around Pi's clean engine.** When a session runs on the Pi engine, the model sees exactly what it would see running `pi` directly in the same working directory — no extra prompt sections, no extra tools, no hidden reminders. DSH's own prompt assembly (`dsh-system-prompt`) and tool surface are bypassed entirely for sessions driven by the Pi factory.
+This plugin gives you both at once: **DSH's engineering infrastructure with Pi's clean engine.** When a session runs on the Pi engine, the model sees exactly what it would see running `pi` directly in the same working directory — no extra prompt sections, no extra tools, no hidden reminders. DSH's own prompt assembly (`dsh-system-prompt`) and tool set are bypassed entirely for sessions driven by the Pi factory.
 
-It also makes a clean A/B experiment: same frontend, same session format, switch to **Режим PI** (or disable the plugin) to compare DSH's native loop against the bare Pi loop.
+It also makes a clean A/B experiment: same frontend, same session format, switch to **Режим PI** (or disable the plugin) to compare DSH's native loop against the plain Pi loop.
 
 ## What changes vs. what doesn't
 
@@ -62,13 +62,13 @@ It also makes a clean A/B experiment: same frontend, same session format, switch
 
 ## Project skills in PI mode
 
-The `pi` preset mounts `@deepseek-ai/dsh-skill-filesystem` without any DSH tools or prompt sections (and without `dsh-skill-hub`). The DSH `/` menu therefore lists the current project's `.agents/skills` and updates via the provider watcher. Choosing `/name` sends the command to Pi, and `PiAgent` rewrites a leading `/name` to Pi's `/skill:name` using names reported by Pi's `get_commands` (`source: skill`, cached after a successful response). Unknown commands, paths, fractions, and occurrences not at the start of the message are left unchanged, as are arguments and leading whitespace.
+The `pi` preset mounts `@deepseek-ai/dsh-skill-filesystem` without any DSH tools or prompt sections (and without `dsh-skill-hub`). The DSH `/` menu therefore lists the current project's `.agents/skills` and updates via the provider watcher. Choosing `/name` sends the command to Pi, and `PiAgent` rewrites a leading `/name` to Pi's `/skill:name` using names reported by Pi's `get_commands` (`source: skill`; the successful result is cached). Unknown commands, paths, fractions, and occurrences not at the start of the message are left unchanged, as are arguments and leading whitespace.
 
 **Limitation:** a skill is invoked only by a leading `/name` (arguments follow after whitespace), because Pi expands only a leading `/skill:`.
 
 ## Mid-session handoff
 
-A session does not have to be born under Pi to be driven by it. If a session already ran turns under DSH's own loop (or under an earlier Pi child), resuming it through this plugin picks the conversation up where it left off: DSH's event log (`user/message`, `assistant/message`, `tool/call`, `tool/result`) is converted into a Pi session file and the new child loads it with `--session`, so the full history — earlier DSH-native turns included — lands in its context window.
+A session does not have to start on Pi to be driven by Pi. If a session already ran turns under DSH's own loop (or under an earlier Pi child), resuming it through this plugin picks the conversation up where it left off: DSH's event log (`user/message`, `assistant/message`, `tool/call`, `tool/result`) is converted into a Pi session file and the new child loads it with `--session`, so the full history — earlier DSH-native turns included — lands in its context window.
 
 - DSH remains the single source of truth; the Pi file is a rebuilt snapshot, regenerated on every create/resume (no drift, no duplication).
 - DSH message blocks map natively: `text` → `text`, `reasoning` → `thinking`, `tool-call` → `toolCall` (arguments re-parsed), `tool/result` → `toolResult` (tool name recovered from the call log), `image` → `image` (bytes read back through the mounted attachment service, see below).
@@ -106,7 +106,7 @@ Separate config from the main loop: the provider plugin is its own profile row, 
         maxDepth: 'provider-managed'
 ```
 
-Each delegation spawns a fresh `pi -p <task>` in the parent session's working directory: bare Pi system prompt, its own tools, its own `AGENTS.md` discovery. Nothing from the parent conversation, persona, or tool surface crosses the process boundary — `inheritsParentContext: false`, zero prompt collision.
+Each delegation spawns a fresh `pi -p <task>` in the parent session's working directory: plain Pi system prompt, its own tools, its own `AGENTS.md` discovery. Nothing from the parent conversation, role instructions, or tool set crosses the process boundary — `inheritsParentContext: false`, and the prompts do not overlap.
 
 ## Requirements
 

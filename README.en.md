@@ -10,13 +10,13 @@
 | --- | --- |
 | ![PI Mode on the home screen](https://raw.githubusercontent.com/sozercaniekosmosa/dsh-pi-agent/main/assets/screenshot-1.png) | ![PI Mode in the mode picker](https://raw.githubusercontent.com/sozercaniekosmosa/dsh-pi-agent/main/assets/screenshot-2.png) |
 
-**PI Mode** is a new agent plugin in DeepSeek Harness. Sessions created with this preset run on the Pi coding agent (`pi --mode rpc`); all other DSH modes (Standard, PTC, etc.) keep using DSH's native engine.
+**PI Mode** is a new agent plugin in DeepSeek Harness. Sessions created in this mode run on the Pi coding agent (`pi --mode rpc`); all other DSH modes (Standard, PTC, etc.) keep using DSH's native engine.
 
 ## Features
 
 - Switch between DSH's native engine and Pi per task.
-- The full session history stays in DSH and is handed to Pi on create/resume.
-- Image attachments are forwarded to Pi as real images.
+- The full session history stays in DSH and is passed to Pi when a session is created or resumed.
+- Image attachments are passed to Pi as actual images.
 - Subagents can run through `pi -p`.
 - Project skills from `.agents/skills` appear in the DSH `/` menu and can be invoked in Pi with `/name`.
 
@@ -32,7 +32,7 @@ Requires Node.js ≥ 20, DSH 0.3.x, and the **Pi coding agent** itself (the `pi`
    ```bash
    pi --version
    ```
-   If `pi` is not found, add the npm global directory to `PATH` or set `piPath` in the plugin config.
+   If `pi` is not found, add the npm global bin directory to `PATH` or set `piPath` in the plugin config.
 3. Install the plugin in DSH:
    ```bash
    dsh plugin --profile <name> add dsh-pi-agent@0.3.3

@@ -16,15 +16,15 @@
 
 ### Что это
 
-**Режим PI** — новый плагин агента в DeepSeek Harness. Сессии, созданные с этим пресетом, работают на Pi coding agent; все остальные режимы DSH (Standard, PTC и др.) продолжают использовать нативный движок DSH.
+**Режим PI** — новый плагин агента в DeepSeek Harness. Сессии, созданные в этом режиме, работают на Pi coding agent; все остальные режимы DSH (Standard, PTC и др.) продолжают использовать нативный движок DSH.
 
 ### Возможности
 
 - Переключение между нативным движком DSH и Pi для разных задач.
 - Полная история сессии сохраняется в DSH и передаётся в Pi при создании или возобновлении сессии.
-- Вложения-изображения передаются в Pi как реальные изображения.
+- Вложенные изображения передаются в Pi как полноценные изображения.
 - Субагенты могут работать через `pi -p`.
-- Проектные skills из `.agents/skills` появляются в `/`-меню DSH и вызываются в Pi командой `/name`.
+- Навыки проекта (skills) из `.agents/skills` появляются в `/`-меню DSH и вызываются в Pi командой `/name`.
 
 ### Установка
 
@@ -38,13 +38,13 @@
    ```bash
    pi --version
    ```
-   Если `pi` не находится, добавьте каталог npm-глобалов в `PATH` или укажите `piPath` в конфиге плагина.
+   Если `pi` не находится, добавьте в `PATH` папку, куда npm устанавливает глобальные пакеты, или укажите `piPath` в конфиге плагина.
 3. Установите плагин в DSH:
    ```bash
    dsh plugin --profile <name> add dsh-pi-agent@0.3.3
    ```
 
-После установки выберите **Режим PI** при создании сессии. Плагин устанавливает `dsh.bundle`-патч автоматически.
+После установки выберите **Режим PI** при создании сессии. Плагин автоматически применяет патч `dsh.bundle`.
 
 ### Подробнее
 
@@ -56,7 +56,7 @@
 
 ### 这是什么
 
-**PI 模式**是 DeepSeek Harness 中新增的代理插件。使用该预设创建的会话由 Pi coding agent 执行；DSH 的其他模式（Standard、PTC 等）继续使用 DSH 原生引擎。
+**PI 模式**是 DeepSeek Harness 中新增的代理插件。使用该模式创建的会话由 Pi coding agent 执行；DSH 的其他模式（Standard、PTC 等）继续使用 DSH 原生引擎。
 
 ### 功能
 
@@ -78,7 +78,7 @@
    ```bash
    pi --version
    ```
-   如果找不到 `pi`，请把 npm 全局目录加入 `PATH`，或在插件配置中指定 `piPath`。
+   如果找不到 `pi`，请把 npm 全局可执行文件目录加入 `PATH`，或在插件配置中指定 `piPath`。
 3. 在 DSH 中安装插件：
    ```bash
    dsh plugin --profile <name> add dsh-pi-agent@0.3.3
@@ -96,13 +96,13 @@
 
 ### What it is
 
-**PI Mode** is a new agent plugin in DeepSeek Harness. Sessions created with this preset run on the Pi coding agent; all other DSH modes (Standard, PTC, etc.) keep using DSH's native engine.
+**PI Mode** is a new agent plugin in DeepSeek Harness. Sessions created in this mode run on the Pi coding agent; all other DSH modes (Standard, PTC, etc.) keep using DSH's native engine.
 
 ### Features
 
 - Switch between DSH's native engine and Pi per task.
-- The full session history stays in DSH and is handed to Pi on create/resume.
-- Image attachments are forwarded to Pi as real images.
+- The full session history stays in DSH and is passed to Pi when a session is created or resumed.
+- Image attachments are passed to Pi as actual images.
 - Subagents can run through `pi -p`.
 - Project skills from `.agents/skills` appear in the DSH `/` menu and can be invoked in Pi with `/name`.
 
@@ -118,7 +118,7 @@ Requires Node.js ≥ 20, DSH 0.3.x, and the **Pi coding agent** itself (the `pi`
    ```bash
    pi --version
    ```
-   If `pi` is not found, add the npm global directory to `PATH` or set `piPath` in the plugin config.
+   If `pi` is not found, add the npm global bin directory to `PATH` or set `piPath` in the plugin config.
 3. Install the plugin in DSH:
    ```bash
    dsh plugin --profile <name> add dsh-pi-agent@0.3.3
