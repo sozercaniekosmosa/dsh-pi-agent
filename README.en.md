@@ -10,7 +10,7 @@
 | --- | --- |
 | ![PI Mode on the home screen](https://raw.githubusercontent.com/sozercaniekosmosa/dsh-pi-agent/main/assets/screenshot-1.png) | ![PI Mode in the mode picker](https://raw.githubusercontent.com/sozercaniekosmosa/dsh-pi-agent/main/assets/screenshot-2.png) |
 
-**PI Mode** is a new agent preset in DeepSeek Harness. Sessions created with this preset run on the Pi coding agent (`pi --mode rpc`); all other DSH modes (Standard, PTC, etc.) keep using DSH's native engine.
+**PI Mode** is a new agent plugin in DeepSeek Harness. Sessions created with this preset run on the Pi coding agent (`pi --mode rpc`); all other DSH modes (Standard, PTC, etc.) keep using DSH's native engine.
 
 ## Features
 
@@ -22,12 +22,21 @@
 
 ## Install
 
-Requires Node.js ≥ 20, DSH 0.3.x, and the Pi CLI on `PATH`:
+Requires Node.js ≥ 20, DSH 0.3.x, and the **Pi coding agent** itself (the `pi` CLI). PI Mode sessions cannot start without Pi installed.
 
-```bash
-npm i -g @earendil-works/pi-coding-agent
-dsh plugin --profile <name> add dsh-pi-agent@0.3.3
-```
+1. Install the Pi CLI globally:
+   ```bash
+   npm i -g @earendil-works/pi-coding-agent
+   ```
+2. Verify that the command is available:
+   ```bash
+   pi --version
+   ```
+   If `pi` is not found, add the npm global directory to `PATH` or set `piPath` in the plugin config.
+3. Install the plugin in DSH:
+   ```bash
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+   ```
 
 After installing, pick **PI Mode** when creating a session. The plugin applies its `dsh.bundle` patch automatically.
 
