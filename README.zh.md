@@ -50,6 +50,13 @@ Pi 是一个极简 harness：~300 token 的系统提示词、四个工具（`rea
 | 审批 / 权限 | 适用 Pi 的本地信任模型——Pi 的工具调用不经过 DSH 的审批链 |
 | 回退 | 禁用 `pi` 预设/插件条目，DSH 自己的 `dsh-agent-loop` 立即恢复生效 |
 | 附件 | 粘贴的截图和工具生成的图片以真实像素送达 Pi：`image` 块通过 DSH 的附件服务（`ctx.attachments.readImage`）读回，作为 base64 `images` 部分随 `prompt`/`steer` 发送，并在重建会话文件时转换为 `image` 块 |
+| 项目技能 | `pi` 预设仅挂载 `skill-filesystem` provider，因此 DSH 的 `/` 菜单会列出 `.agents/skills`；开头的 `/name` 会改写为 Pi 的 `/skill:name` |
+
+## PI 模式下的项目技能
+
+`pi` 预设挂载 `@deepseek-ai/dsh-skill-filesystem`，不添加任何 DSH 工具或提示词段落（也不挂载 `dsh-skill-hub`）。因此 DSH 的 `/` 菜单会列出当前项目的 `.agents/skills`，并通过 provider watcher 自动更新。选择 `/name` 时会发送到 Pi，`PiAgent` 仅将 Pi `get_commands` 报告为技能（`source: skill`，成功响应会缓存）的开头 `/name` 改写为 `/skill:name`。未知命令、路径、分数以及文本中间的出现保持不变；参数和开头空白保留。
+
+**限制：** 只能通过开头的 `/name` 调用技能（参数以空白分隔），因为 Pi 只会展开开头的 `/skill:`。
 
 ## 中途衔接
 

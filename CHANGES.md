@@ -5,6 +5,31 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
 `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
 0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
 
+## 0.3.3
+
+### Project skills in PI mode
+
+- `src/mode.ts`: the `pi` preset now mounts the `skill-filesystem` provider
+  (`@deepseek-ai/dsh-skill-filesystem`) with no DSH tools or prompt sections
+  and without `dsh-skill-hub`. The preset scope is inherited by the Agent scope
+  through DSH's `setup` mount, so `skills/list` sees the project's
+  `.agents/skills` (watcher updates included) and the DSH `/` menu is populated.
+  Native presets and their skill layers are unchanged.
+- `src/pi-agent.ts`: before `rpc.prompt` and `rpc.steer`, a leading DSH command
+  `/name` is rewritten to Pi's `/skill:name` when `name` is reported by Pi's
+  `get_commands` with `source: 'skill'`. The successful command list is cached;
+  failed or unavailable RPCs are not cached and leave the text unchanged.
+  Unknown commands, paths, fractions, and non-leading occurrences are untouched;
+  arguments and leading whitespace are preserved. Limitation: invocation works
+  only for a leading `/name` (Pi expands only a leading `/skill:`).
+- `src/rpc-client.ts`: the headless RPC child now starts with `--approve`
+  because RPC has no interactive trust prompt; otherwise Pi silently skipped
+  project-local `.agents/skills` in untrusted projects and `/name` could not
+  resolve to a loaded skill.
+- `test/skills.test.mjs`: unit coverage for rewriting, caching, failure
+  fallback, steer path, and preset composition; `npm test` runs the build and
+  tests.
+
 ## 0.3.2
 
 ### Fix: PI sessions failed when `dsh-cua` was enabled

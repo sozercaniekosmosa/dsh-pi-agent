@@ -26,9 +26,11 @@ export class PiRpcClient {
         const piPath = options.piPath ?? 'pi';
         // A session file carries the pre-handoff history; without one the child
         // runs ephemeral (current default behavior).
+        // RPC has no interactive trust prompt; approve the project so Pi loads
+        // its project-local skills (`.agents/skills`, `.pi/skills`) in headless mode.
         const args = options.sessionFile !== undefined
-            ? ['--mode', 'rpc', '--session', options.sessionFile]
-            : ['--mode', 'rpc', '--no-session'];
+            ? ['--mode', 'rpc', '--approve', '--session', options.sessionFile]
+            : ['--mode', 'rpc', '--approve', '--no-session'];
         const spec = piSpawnSpec(piPath, args);
         this.proc = spawn(spec.command, spec.args, {
             cwd: this.cwd,

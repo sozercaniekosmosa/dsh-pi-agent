@@ -78,6 +78,12 @@ interface PresetDataService {
   open(id: SessionId, options: { readonly mode: 'read'; readonly signal?: AbortSignal }): Promise<ReadonlySessionData>
 }
 
+interface PresetPluginRow {
+  readonly id?: string
+  readonly name: string
+  readonly config?: unknown
+}
+
 interface PresetRegistry {
   defaultId?: string
   register(definition: {
@@ -85,7 +91,7 @@ interface PresetRegistry {
     readonly name?: string
     readonly description?: string
     readonly order?: number
-    readonly plugins: readonly never[]
+    readonly plugins: readonly PresetPluginRow[]
   }): Promise<() => Promise<void>>
 }
 
@@ -264,9 +270,14 @@ export async function registerPiPreset(
     name: options.name,
     description: options.description,
     order: options.order,
-    // Pi brings its own prompt, tools and context. The preset exists only to
-    // select the engine; mounting DSH tools here would be dead weight.
-    plugins: [] as const,
+    // Pi brings its own prompt, tools and context. The only DSH plugin the
+    // preset mounts is the filesystem skill provider: it feeds the host
+    // `skills` catalog (the web UI `/` menu) from the project's `.agents/skills`
+    // without adding any DSH tool or prompt section to the Pi session.
+    // dsh-skill-hub is deliberately not mounted (incompatible with rc.5).
+    plugins: [
+      { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
+    ] as const,
   }
   try {
     const unregister = await presets.register(definition)

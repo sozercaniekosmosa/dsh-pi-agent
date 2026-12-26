@@ -56,6 +56,13 @@ It also makes a clean A/B experiment: same frontend, same session format, switch
 | Approval / permissions | Pi's local-trust model applies — Pi tool calls do not pass through DSH's approval chain |
 | Fallback | Disable the `pi` preset/plugin entry and DSH's own `dsh-agent-loop` becomes active again immediately |
 | Attachments | Pasted screenshots and tool-produced images reach Pi as real pixels: `image` blocks are read back through DSH's attachment service (`ctx.attachments.readImage`) and sent as base64 `images` parts on `prompt`/`steer`, and converted to `image` blocks when a session file is rebuilt |
+| Project skills | The `pi` preset mounts only the `skill-filesystem` provider, so the DSH `/` menu lists `.agents/skills`; a leading `/name` is rewritten to Pi's `/skill:name` |
+
+## Project skills in PI mode
+
+The `pi` preset mounts `@deepseek-ai/dsh-skill-filesystem` without any DSH tools or prompt sections (and without `dsh-skill-hub`). The DSH `/` menu therefore lists the current project's `.agents/skills` and updates via the provider watcher. Choosing `/name` sends the command to Pi, and `PiAgent` rewrites a leading `/name` to Pi's `/skill:name` using names reported by Pi's `get_commands` (`source: skill`, cached after a successful response). Unknown commands, paths, fractions, and occurrences not at the start of the message are left unchanged, as are arguments and leading whitespace.
+
+**Limitation:** a skill is invoked only by a leading `/name` (arguments follow after whitespace), because Pi expands only a leading `/skill:`.
 
 ## Mid-session handoff
 

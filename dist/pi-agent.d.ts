@@ -63,6 +63,13 @@ declare class PiInbox implements InboxContract {
     private locate;
     private mutate;
 }
+/**
+ * Rewrite a leading DSH slash command `/name` into Pi's `/skill:name` when
+ * `name` is a loaded Pi skill. Everything else (leading whitespace, arguments,
+ * unknown commands, paths, fractions, commands in the middle of the text) is
+ * left untouched.
+ */
+export declare function rewriteLeadingSkillCommand(text: string, skills: ReadonlySet<string> | undefined): string;
 export declare class PiAgent implements Agent {
     readonly id: SessionId;
     readonly options: AgentOptions;
@@ -92,6 +99,8 @@ export declare class PiAgent implements Agent {
     private attemptCounter;
     private streamRevision;
     private attempt;
+    private skillCommands;
+    private skillCommandsLoading;
     private readonly logger?;
     constructor(options: PiAgentOptions);
     get status(): AgentStatus;
@@ -101,6 +110,15 @@ export declare class PiAgent implements Agent {
     steer(message: UserMessage): void;
     /** Forward one live-run steering message, images included. */
     private steerPi;
+    /**
+     * Translate a leading DSH skill command `/name` to Pi's `/skill:name`.
+     * Only names reported by Pi's `get_commands` (`source === 'skill'`) are
+     * eligible. The successful response is cached; failures are not cached and
+     * leave the text unchanged.
+     */
+    private preparePromptText;
+    private loadSkillCommands;
+    private fetchSkillCommands;
     inject(message: UserMessage): void;
     cancel(cause: AgentCancelCause, options?: CancelOptions): void;
     whenIdle(): Promise<void>;

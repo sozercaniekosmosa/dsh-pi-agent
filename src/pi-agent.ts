@@ -208,6 +208,33 @@ function extractDshText(message: UserMessage): string {
     .join('\n')
 }
 
+/** A leading DSH slash command: optional whitespace, `/name`, then a boundary. */
+const LEADING_SLASH_COMMAND = /^(\s*)\/([^\s/]+)(?=\s|$)/
+
+/**
+ * Rewrite a leading DSH slash command `/name` into Pi's `/skill:name` when
+ * `name` is a loaded Pi skill. Everything else (leading whitespace, arguments,
+ * unknown commands, paths, fractions, commands in the middle of the text) is
+ * left untouched.
+ */
+export function rewriteLeadingSkillCommand(
+  text: string,
+  skills: ReadonlySet<string> | undefined,
+): string {
+  if (skills === undefined || skills.size === 0) return text
+  const match = LEADING_SLASH_COMMAND.exec(text)
+  if (match === null) return text
+  const name = match[2] ?? ''
+  if (!skills.has(name)) return text
+  return `${match[1] ?? ''}/skill:${name}${text.slice(match[0].length)}`
+}
+
+/** Command entry returned by Pi's `get_commands` RPC. */
+interface PiCommandInfo {
+  readonly name?: unknown
+  readonly source?: unknown
+}
+
 /** One durable image block of a DSH message (bytes live in the attachment service). */
 type ImageBlock = Extract<ContentBlock, { type: 'image' }>
 
@@ -385,6 +412,8 @@ export class PiAgent implements Agent {
   private attemptCounter = 0
   private streamRevision = 0
   private attempt: PiStreamAttempt | null = null
+  private skillCommands: ReadonlySet<string> | null = null
+  private skillCommandsLoading: Promise<ReadonlySet<string> | undefined> | undefined
   private readonly logger?: (line: string) => void
 
   constructor(options: PiAgentOptions) {
@@ -452,13 +481,59 @@ export class PiAgent implements Agent {
   /** Forward one live-run steering message, images included. */
   private async steerPi(message: UserMessage): Promise<void> {
     const images = await resolveImages(this.ctx, message, this.logger)
+    const text = await this.preparePromptText(extractDshText(message))
     await this.rpc
       .send({
         type: 'steer',
-        message: extractDshText(message),
+        message: text,
         ...(images.length === 0 ? {} : { images }),
       })
       .catch(() => undefined)
+  }
+
+  /**
+   * Translate a leading DSH skill command `/name` to Pi's `/skill:name`.
+   * Only names reported by Pi's `get_commands` (`source === 'skill'`) are
+   * eligible. The successful response is cached; failures are not cached and
+   * leave the text unchanged.
+   */
+  private async preparePromptText(text: string): Promise<string> {
+    if (LEADING_SLASH_COMMAND.exec(text) === null) return text
+    const skills = await this.loadSkillCommands()
+    return rewriteLeadingSkillCommand(text, skills)
+  }
+
+  private async loadSkillCommands(): Promise<ReadonlySet<string> | undefined> {
+    if (this.skillCommands !== null) return this.skillCommands
+    if (this.skillCommandsLoading !== undefined) return this.skillCommandsLoading
+    const loading = this.fetchSkillCommands()
+    this.skillCommandsLoading = loading
+    try {
+      return await loading
+    } finally {
+      if (this.skillCommandsLoading === loading) this.skillCommandsLoading = undefined
+    }
+  }
+
+  private async fetchSkillCommands(): Promise<ReadonlySet<string> | undefined> {
+    try {
+      const response = await this.rpc.send({ type: 'get_commands' })
+      if (!response.success) return undefined
+      const data = response.data as { commands?: unknown } | undefined
+      if (data === undefined || data === null || !Array.isArray(data.commands)) return undefined
+      const skillNames = new Set<string>()
+      for (const entry of data.commands as PiCommandInfo[]) {
+        if (entry === null || typeof entry !== 'object') continue
+        if (entry.source !== 'skill' || typeof entry.name !== 'string') continue
+        if (!entry.name.startsWith('skill:')) continue
+        const name = entry.name.slice('skill:'.length)
+        if (name !== '') skillNames.add(name)
+      }
+      this.skillCommands = skillNames
+      return skillNames
+    } catch {
+      return undefined
+    }
   }
 
   inject(message: UserMessage): void {
@@ -539,10 +614,11 @@ export class PiAgent implements Agent {
       }
       const promptText =
         rawPromptText.trim() === '' && images.length > 0 ? '[image attachment]' : rawPromptText
+      const preparedPromptText = await this.preparePromptText(promptText)
       // Arm the settle wait BEFORE issuing the prompt: `agent_settled` can
       // arrive before the prompt response envelope.
       const settled = this.waitSettled()
-      await this.rpc.prompt(promptText, images)
+      await this.rpc.prompt(preparedPromptText, images)
       await settled
     } catch (error: unknown) {
       endReason = this.aborted
@@ -742,6 +818,8 @@ export class PiAgent implements Agent {
     this.unwatch()
     this.attempt?.abandon()
     this.attempt = null
+    this.skillCommands = null
+    this.skillCommandsLoading = undefined
     this.rpc.close()
     void this.disposeScope()
   }

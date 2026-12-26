@@ -1,6 +1,6 @@
 {
   "name": "dsh-pi-agent",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Use the Pi coding agent (@earendil-works/pi-coding-agent) as the agent loop inside DeepSeek Harness (@deepseek-ai/dsh): drive pi --mode rpc from the official DSH web UI, swap subagents to pi, zero prompt injection.",
   "type": "module",
   "main": "dist/index.js",
@@ -75,7 +75,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs"
   },
   "dsh": {
     "manifestVersion": 1,
