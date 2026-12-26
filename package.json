@@ -19,7 +19,10 @@
   "files": [
     "dist",
     "cordis.patch.yml",
-    "assets"
+    "assets",
+    "DETAILS.md",
+    "DETAILS.zh.md",
+    "DETAILS.en.md"
   ],
   "keywords": [
     "deepseek-harness",
