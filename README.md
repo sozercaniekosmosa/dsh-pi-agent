@@ -1,5 +1,7 @@
 # dsh-pi-agent
 
+**Русский** | [中文](README.zh.md) | [English](README.en.md)
+
 **Версия / 版本 / Version: 0.3.3**
 
 ## Скриншоты / 截图 / Screenshots
