@@ -12,6 +12,15 @@ npm pack --pack-destination /tmp/pack-check
 tar -tzf /tmp/pack-check/${PKG}-${VERSION}.tgz | sort
 ```
 
+## README preview approval gate
+
+Before any publishing command:
+
+1. Show the final `README.md` text and note `README.zh.md` / `README.en.md`.
+2. Show the screenshots (render/open images if supported, plus paths/links).
+3. Wait for explicit user approval. If changes are requested, edit and re-show.
+4. Only after approval proceed to GitHub/npm/catalog/profile steps.
+
 ## GitHub
 
 ```bash

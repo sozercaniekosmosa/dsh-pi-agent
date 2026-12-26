@@ -80,7 +80,19 @@ Confirm READMEs, `DETAILS*`, `dist/`, assets, and manifest are included, and no 
 
 Before committing, check `git status` carefully. Never commit an embedded repo directory such as accidental `.agents/` (mode `160000`). If it was staged, `git rm --cached .agents` and amend.
 
-### 5. GitHub release
+### 5. README preview approval gate (mandatory before publishing)
+
+Before any publishing action (commit/push/tag, GitHub Release, npm publish, catalog PR, or updating live local installations), show the user the final result for approval:
+
+1. Show the final `README.md` text (all language sections) and mention the localized `README.zh.md` / `README.en.md` files.
+2. Show the screenshots that will appear in README: display/open the image files when the environment supports images, and/or provide their paths/preview links.
+3. Ask for explicit approval (e.g. «согласовано?», «публиковать?»).
+4. If the user requests changes, apply them and show the updated README + screenshots again.
+5. **Do not start publishing until the user explicitly approves.**
+
+Once approved, continue with GitHub/npm/catalog/profiles. If publishing pauses later for npm auth handoff, do not re-ask for README approval when resuming.
+
+### 6. GitHub release
 
 ```bash
 git add <intended files>
@@ -97,7 +109,7 @@ gh release create vX.Y.Z <package>-X.Y.Z.tgz \
 
 If a docs-only fix is made before npm publication, update the tag and re-upload the asset deliberately (`git tag -f`, `git push --force origin vX.Y.Z`, `gh release upload ... --clobber`). Avoid moving a tag after the package is already published.
 
-### 6. npm publish — pause/resume handoff
+### 7. npm publish — pause/resume handoff
 
 Before publishing, check auth and whether the version already exists:
 
@@ -136,7 +148,7 @@ npm publish --access public
 
 If auth is valid, publish and continue normally without pausing.
 
-### 7. Marketplace catalog PR (`awesome-dsh-plugin`)
+### 8. Marketplace catalog PR (`awesome-dsh-plugin`)
 
 - Clone/fetch `awesome-dsh-plugin/awesome-dsh-plugin`.
 - Create a branch from `origin/main`; do not reuse unrelated dirty branches.
@@ -146,7 +158,7 @@ If auth is valid, publish and continue normally without pausing.
 - The npm catalog package (`dsh-plugin-catalog`) is rebuilt/published automatically after merge; do not manually publish it.
 - Report the PR URL and mention catalog update happens after merge.
 
-### 8. Sync local DSH installations
+### 9. Sync local DSH installations
 
 After building the release tarball:
 
@@ -157,10 +169,11 @@ After building the release tarball:
 - Do not update profile dependency specs to an unpublished npm version; keep manifests consistent or wait for npm publish.
 - Remember DSH must be restarted to pick up module changes.
 
-### 9. Final report
+### 10. Final report
 
 State clearly what was done and what is blocked or waiting on the user:
 
+- README/screenshots approved by user (or report where waiting)
 - Git commit/tag/release URL
 - npm status (published version, or waiting for user after handoff — with checkpoint and remaining steps)
 - Marketplace PR URL and auto-update note
