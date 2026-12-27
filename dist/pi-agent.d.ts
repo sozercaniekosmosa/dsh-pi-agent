@@ -93,6 +93,8 @@ export declare class PiAgent implements Agent {
     private aborted;
     private settleResolvers;
     private readonly toolCallSeqs;
+    /** Tool calls advertised by the committed assistant message but not yet resolved. */
+    private readonly pendingToolCalls;
     private currentProvider;
     private currentModel;
     private selection;
@@ -129,6 +131,14 @@ export declare class PiAgent implements Agent {
     private waitSettled;
     private openStep;
     private closeStep;
+    /**
+     * Close every tool call advertised by an assistant message before a step
+     * ends without its result. DSH v4 rejects dangling advertised calls; a call
+     * with no durable tool/call is TOOL_NOT_STARTED, and one whose call/record
+     * exists without a result is TOOL_OUTCOME_UNKNOWN. The exact repair shapes
+     * and ids are those of DSH's interruptedTurnClosers / ToolCallRecovery.
+     */
+    private repairPendingToolCalls;
     /** One live model attempt per Pi assistant message; the frontend renders it. */
     private openAttempt;
     private onPiEvent;

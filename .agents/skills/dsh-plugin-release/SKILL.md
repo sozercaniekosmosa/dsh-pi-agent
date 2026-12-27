@@ -67,9 +67,25 @@ Apply the user's README rules:
   - English `npm global directory` → `npm global bin directory`
 - Prefer professional, neutral wording over literal calques.
 
-### 4. Build, test, and verify package contents
+### 4. Test gate (mandatory — stop here if any test fails), then verify package contents
 
-Run the project tests/build (`npm test` or equivalent). Then inspect the packed tarball before publishing:
+Before packing, committing, tagging, or publishing anything, run the full suite and require it green:
+
+```bash
+npm test   # builds (tsc) and runs node --test test/*.test.mjs
+```
+
+- **Fail = stop.** Do not pack, commit, tag, publish, show the README approval gate, or sync profiles with a red suite. Fix the code (or the test, if the test itself is wrong — say so explicitly), rebuild, and re-run until green. Never skip, `.only`, or delete a failing test to get past this gate.
+- **Regression tests are the contract, not decoration.** For `dsh-pi-agent` the mode-switch incident (live preset change Pi ↔ native loop) is covered by dedicated files — run them by name as well as via `npm test`, so a changed `test` script cannot silently drop them:
+  - `test/mode-switch.test.mjs` — live Pi → native → Pi handoff, waiting for a running turn, same-engine/unknown/disposed no-ops, rapid-flip serialization, the `installModeDispatcher` wiring of the global `agent-preset/selected` event (with teardown restoring the native factory), resume/`createFromData` routing by the latest durable preset in the log (with default-preset fallback when the log is unreadable), dispose-during-queued-switch and failed-target-resume handling, and model-selection carry-over on switch.
+  - `test/pi-agent-resume-turn.test.mjs` — a resumed Pi agent must continue durable turn numbering (next `turn/start` is last+1, never a repeated `turn: 1`, which DSH v4 rejects as corrupt).
+  - `test/interrupted-tool-result.test.mjs` — dangling advertised tool calls must close with the canonical `TOOL_NOT_STARTED` / `TOOL_OUTCOME_UNKNOWN` repairs before `step/end`.
+- **Any change to `src/mode.ts` or `src/pi-agent.ts` must run these files explicitly** (`node --test test/mode-switch.test.mjs test/pi-agent-resume-turn.test.mjs test/interrupted-tool-result.test.mjs` after `npm run build`), on top of the full `npm test`.
+- **Fixing a bug of this class means adding/extending a regression test** that fails on the pre-fix code and passes after it; verify that sensitivity (e.g. temporarily restore the pre-fix `src/`, rebuild, watch it fail, restore the fix, rebuild) instead of trusting that a green run proves anything.
+- Tests run against the built `dist/`, so always build first (`npm test` does). Re-run the full suite after the final `dist/` rebuild that will be committed/packed — a stale `dist/` passing old tests proves nothing about the shipped code.
+- Report the result (`N pass / 0 fail`) in the final report (step 10) and, when asking for README approval (step 5), state that the suite is green.
+
+Then inspect the packed tarball before publishing:
 
 ```bash
 npm pack --pack-destination /tmp/pack-check
@@ -173,6 +189,7 @@ After building the release tarball:
 
 State clearly what was done and what is blocked or waiting on the user:
 
+- Test gate result from step 4 (`N pass / 0 fail`, including the mode-switch regression files when applicable)
 - README/screenshots approved by user (or report where waiting)
 - Git commit/tag/release URL
 - npm status (published version, or waiting for user after handoff — with checkpoint and remaining steps)
@@ -184,6 +201,8 @@ When paused on npm, the final message must make the continuation point explicit:
 
 ## Pitfalls
 
+- A green suite against a stale `dist/` proves nothing: tests import `dist/`, so rebuild (`npm test` does) before trusting a result, and re-run after the final committed build.
+- Mode-switch regressions are silent without their tests: the `agent-preset/selected` wiring, turn numbering on resume, and interrupted-tool-call repairs each corrupted sessions only on the *next* resume. Keep `test/mode-switch.test.mjs`, `test/pi-agent-resume-turn.test.mjs`, and `test/interrupted-tool-result.test.mjs` green and never drop them from the run.
 - `npm pack` only includes `README*` automatically; explicitly add `DETAILS*` to `files`.
 - Relative README links may break on npm; use GitHub raw/blob URLs for images/details when visible on npm.
 - npm auth tokens can silently expire: verify with `npm whoami`.

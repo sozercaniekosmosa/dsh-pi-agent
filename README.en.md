@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**Version: 0.3.3**
+**Version: 0.3.4**
 
 [Русский](README.md) | [中文](README.zh.md) | **English**
 
@@ -14,7 +14,7 @@
 
 ## Features
 
-- Switch between DSH's native engine and Pi per task.
+- Switch between DSH's native engine and Pi per task, including a live preset switch inside an open session (Pi ↔ native loop) without recreating it.
 - The full session history stays in DSH and is passed to Pi when a session is created or resumed.
 - Image attachments are passed to Pi as actual images.
 - Subagents can run through `pi -p`.
@@ -35,7 +35,7 @@ Requires Node.js ≥ 20, DSH 0.3.x, and the **Pi coding agent** itself (the `pi`
    If `pi` is not found, add the npm global bin directory to `PATH` or set `piPath` in the plugin config.
 3. Install the plugin in DSH:
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.4
    ```
 
 After installing, pick **PI Mode** when creating a session. The plugin applies its `dsh.bundle` patch automatically.

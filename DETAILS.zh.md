@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**版本：0.3.3**
+**版本：0.3.4**
 
 [简体](README.md) | **中文** | [English](DETAILS.en.md)
 
@@ -121,7 +121,7 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 `dist/`，因此安装无需修改 profile，也无需本地构建：
 
 ```bash
-dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+dsh plugin --profile <name> add dsh-pi-agent@0.3.4
 # 或直接从 GitHub 安装：
 dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
 ```
@@ -150,7 +150,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 自己打包的 tarball 安装方式相同：
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.3.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.4.tgz"
 ```
 
 ### 在 DSH 0.3.x 上挂载

@@ -2,7 +2,7 @@
 
 **Русский** | [中文](README.zh.md) | [English](README.en.md)
 
-**Версия / 版本 / Version: 0.3.3**
+**Версия / 版本 / Version: 0.3.4**
 
 ## Скриншоты / 截图 / Screenshots
 
@@ -20,7 +20,7 @@
 
 ### Возможности
 
-- Переключение между нативным движком DSH и Pi для разных задач.
+- Переключение между нативным движком DSH и Pi для разных задач, включая живую смену пресета внутри открытой сессии (Pi ↔ нативный цикл) без её пересоздания.
 - Полная история сессии сохраняется в DSH и передаётся в Pi при создании или возобновлении сессии.
 - Вложенные изображения передаются в Pi как полноценные изображения.
 - Субагенты могут работать через `pi -p`.
@@ -41,7 +41,7 @@
    Если `pi` не находится, добавьте в `PATH` папку, куда npm устанавливает глобальные пакеты, или укажите `piPath` в конфиге плагина.
 3. Установите плагин в DSH:
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.4
    ```
 
 После установки выберите **Режим PI** при создании сессии. Плагин автоматически применяет патч `dsh.bundle`.
@@ -60,7 +60,7 @@
 
 ### 功能
 
-- 可为不同任务在 DSH 原生引擎和 Pi 之间切换。
+- 可为不同任务在 DSH 原生引擎和 Pi 之间切换，包括在当前会话中实时切换预设（Pi ↔ 原生循环），无需重建会话。
 - 完整的会话历史保存在 DSH 中，并在创建或恢复会话时传给 Pi。
 - 图片附件会以真实图片形式传给 Pi。
 - 子代理可通过 `pi -p` 运行。
@@ -81,7 +81,7 @@
    如果找不到 `pi`，请把 npm 全局可执行文件目录加入 `PATH`，或在插件配置中指定 `piPath`。
 3. 在 DSH 中安装插件：
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.4
    ```
 
 安装后，新建会话时选择 **PI 模式**。插件会自动应用 `dsh.bundle` 补丁。
@@ -100,7 +100,7 @@
 
 ### Features
 
-- Switch between DSH's native engine and Pi per task.
+- Switch between DSH's native engine and Pi per task, including a live preset switch inside an open session (Pi ↔ native loop) without recreating it.
 - The full session history stays in DSH and is passed to Pi when a session is created or resumed.
 - Image attachments are passed to Pi as actual images.
 - Subagents can run through `pi -p`.
@@ -121,7 +121,7 @@ Requires Node.js ≥ 20, DSH 0.3.x, and the **Pi coding agent** itself (the `pi`
    If `pi` is not found, add the npm global bin directory to `PATH` or set `piPath` in the plugin config.
 3. Install the plugin in DSH:
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.4
    ```
 
 After installing, pick **PI Mode** when creating a session. The plugin applies its `dsh.bundle` patch automatically.

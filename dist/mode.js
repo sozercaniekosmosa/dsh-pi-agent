@@ -17,6 +17,7 @@
  * falls back to the legacy behavior (Pi drives every session).
  */
 import { symbols } from '@deepseek-ai/cordis';
+import { installModelSelection } from '@deepseek-ai/dsh-agent';
 /** Read one optional Host service without a package-level type dependency. */
 export function getService(ctx, name) {
     const getter = ctx.get;
@@ -71,20 +72,111 @@ function presetFromLog(data) {
 /** Route create/resume calls to Pi or the native loop based on the session preset. */
 export class ModeAwareAgentFactory {
     options;
+    records = new Map();
+    switches = new Map();
     constructor(options) {
         this.options = options;
     }
     async createAgent(ownerCtx, options) {
         const preset = this.presetForCreate(options);
-        return this.route(preset).createAgent(ownerCtx, options);
+        const engine = this.engineFor(preset);
+        const handle = await this.factoryFor(engine).createAgent(ownerCtx, options);
+        return this.track(engine, preset, ownerCtx, options.agentOptions, handle);
     }
     async resume(ownerCtx, options) {
         const preset = await this.presetForResume(options.resumeSessionId, options.signal);
-        return this.route(preset).resume(ownerCtx, options);
+        const engine = this.engineFor(preset);
+        const handle = await this.factoryFor(engine).resume(ownerCtx, options);
+        return this.track(engine, preset, ownerCtx, options.agentOptions, handle);
     }
     async createFromData(ownerCtx, data, options) {
         const preset = this.presetForData(data);
-        return this.route(preset).createFromData(ownerCtx, data, options);
+        const engine = this.engineFor(preset);
+        const handle = await this.factoryFor(engine).createFromData(ownerCtx, data, options);
+        return this.track(engine, preset, ownerCtx, options.agentOptions, handle);
+    }
+    /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
+    track(engine, preset, ownerCtx, agentOptions, handle) {
+        const id = handle.agent.id;
+        const record = {
+            engine,
+            ownerCtx,
+            agentOptions,
+            preset,
+            agent: handle.agent,
+            handle,
+        };
+        const wrapped = {
+            agent: handle.agent,
+            dispose: async () => {
+                if (this.records.get(id) === record)
+                    this.records.delete(id);
+                await handle.dispose();
+            },
+        };
+        record.handle = wrapped;
+        this.records.set(id, record);
+        return wrapped;
+    }
+    /** React to a durable preset change (stock API or dsh-preset-switcher). */
+    handlePresetSelected(sessionId, presetId) {
+        const record = this.records.get(sessionId);
+        if (record === undefined)
+            return;
+        // Same-engine is a no-op only when no switch is already queued: if one is
+        // pending (e.g. waiting for a running turn), this event is the newer user
+        // intent and must be queued behind it so the session ends on this preset.
+        if (this.engineFor(presetId) === record.engine && !this.switches.has(sessionId)) {
+            record.preset = presetId;
+            return;
+        }
+        const tail = this.switches.get(sessionId) ?? Promise.resolve();
+        const next = tail.catch(() => undefined).then(() => this.switchEngine(sessionId, presetId));
+        this.switches.set(sessionId, next.then(() => undefined, () => undefined));
+        void next.catch((error) => {
+            this.options.trace?.(`live engine switch FAILED id=${String(sessionId)} preset=${presetId}: ${String(error)}`);
+        });
+    }
+    /** Dispose the old loop and resume the same durable session on the new engine. */
+    async switchEngine(sessionId, presetId) {
+        const record = this.records.get(sessionId);
+        if (record === undefined)
+            return;
+        const target = this.engineFor(presetId);
+        if (target === record.engine) {
+            record.preset = presetId;
+            return;
+        }
+        this.options.trace?.(`live engine switch id=${String(sessionId)} ${record.engine}->${target} preset=${presetId}`);
+        const liveModel = record.agent.model?.current?.();
+        const agentOptions = liveModel === undefined
+            ? record.agentOptions
+            : { ...record.agentOptions, ...liveModel };
+        // A running turn keeps its current driver until idle; swapping mid-stream
+        // would lose the settlement events the frontend is still rendering.
+        if (record.agent.status === 'running') {
+            await record.agent.whenIdle();
+        }
+        if (this.records.get(sessionId) !== record)
+            return;
+        await record.handle.dispose();
+        if (this.records.get(sessionId) === record)
+            this.records.delete(sessionId);
+        const handle = await this.factoryFor(target).resume(record.ownerCtx, {
+            resumeSessionId: sessionId,
+            ...(agentOptions === undefined ? {} : { agentOptions }),
+            setup: this.switchSetup(presetId),
+        });
+        this.track(target, presetId, record.ownerCtx, agentOptions, handle);
+    }
+    /** Compose the target preset on the replacement Agent, exactly like a fresh resume. */
+    switchSetup(presetId) {
+        return async (agentCtx) => {
+            installModelSelection(agentCtx);
+            const presets = getService(this.options.host, 'agentPresets');
+            if (presets?.mount !== undefined)
+                await presets.mount(agentCtx, presetId);
+        };
     }
     /** The preset recorded on a new session's creation metadata. */
     presetForCreate(options) {
@@ -128,12 +220,15 @@ export class ModeAwareAgentFactory {
         return presets?.defaultId;
     }
     /** Select the engine for one preset id. */
-    route(preset) {
+    engineFor(preset) {
         const usePi = preset === undefined || preset === ''
             ? this.options.fallback === 'pi'
             : preset === this.options.piPresetId;
         this.options.trace?.(`mode dispatch preset=${preset ?? '<none>'} engine=${usePi ? 'pi' : 'native'}`);
-        return usePi ? this.options.pi : this.options.native;
+        return usePi ? 'pi' : 'native';
+    }
+    factoryFor(engine) {
+        return engine === 'pi' ? this.options.pi : this.options.native;
     }
 }
 /**
@@ -174,7 +269,18 @@ export function installModeDispatcher(ctx, options) {
         }
         delete target[key];
     };
+    const events = ctx;
+    let offPreset;
+    try {
+        offPreset = events.on?.('agent-preset/selected', (sessionId, presetId) => {
+            dispatcher.handlePresetSelected(sessionId, presetId);
+        }, { global: true });
+    }
+    catch (error) {
+        options.trace?.(`preset change listener failed: ${String(error)}`);
+    }
     ctx.effect(() => () => {
+        offPreset?.();
         restore('createAgent', ownCreate);
         restore('resume', ownResume);
         restore('createFromData', ownCreateFromData);

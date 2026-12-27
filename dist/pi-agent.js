@@ -139,6 +139,23 @@ class PiInbox {
     }
 }
 /** Extract the text payload of a DSH UserMessage for the Pi prompt command. */
+/**
+ * Highest durable turn number already committed to the session log. DSH v4
+ * validates that every resumed `turn/start` opens the next sequential turn, so
+ * a new driver instance (a fresh Pi factory resume after a mode switch or a
+ * process restart) must continue after this value instead of restarting at 1.
+ */
+function lastRecordedTurn(session) {
+    let last = 0;
+    for (const event of session.snapshotEvents()) {
+        if (event.type !== 'turn/start')
+            continue;
+        const turn = event.data.turn;
+        if (Number.isSafeInteger(turn) && turn > last)
+            last = turn;
+    }
+    return last;
+}
 function extractDshText(message) {
     return message.content
         .map((block) => (block.type === 'text' ? block.text : ''))
@@ -315,6 +332,8 @@ export class PiAgent {
     aborted = false;
     settleResolvers = [];
     toolCallSeqs = new Map();
+    /** Tool calls advertised by the committed assistant message but not yet resolved. */
+    pendingToolCalls = new Map();
     currentProvider = '';
     currentModel = '';
     selection;
@@ -331,6 +350,7 @@ export class PiAgent {
         this.id = options.session.id;
         this.options = options.agentOptions;
         this.session = options.session;
+        this.turn = lastRecordedTurn(options.session);
         // DSH 0.2.x contract: each Agent owns a scope keyed by ITSELF, and its ctx
         // shadows the inherited dependency API with agent-local registrations.
         this.scope = createScope(options.ctx, this);
@@ -560,8 +580,44 @@ export class PiAgent {
     closeStep() {
         if (!this.stepOpen)
             return;
+        this.repairPendingToolCalls();
         this.stepOpen = false;
         this.session.append('step/end', { turn: this.turn, step: this.step });
+    }
+    /**
+     * Close every tool call advertised by an assistant message before a step
+     * ends without its result. DSH v4 rejects dangling advertised calls; a call
+     * with no durable tool/call is TOOL_NOT_STARTED, and one whose call/record
+     * exists without a result is TOOL_OUTCOME_UNKNOWN. The exact repair shapes
+     * and ids are those of DSH's interruptedTurnClosers / ToolCallRecovery.
+     */
+    repairPendingToolCalls() {
+        for (const [callId, entry] of this.pendingToolCalls) {
+            const started = entry.callSeq !== undefined;
+            const nextSeq = Number(this.session.seq);
+            const message = {
+                ...createToolResultMessage({
+                    callId: ToolCallId(callId),
+                    content: [{
+                            type: 'text',
+                            text: started
+                                ? 'The tool call was interrupted after it was recorded, but no result was durably recorded. Its outcome is unknown. Decide whether to retry from the tool semantics: retry only if the operation is read-only or idempotent; if it may have side effects, first verify external state or ask the user. Do not retry blindly.'
+                                : 'The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed.',
+                        }],
+                    isError: true,
+                }),
+                id: `interrupted-tool-result-${callId}-${nextSeq}`,
+            };
+            this.session.append('tool/result', {
+                turn: entry.turn,
+                step: entry.step,
+                message,
+                error: started
+                    ? { name: 'ToolOutcomeUnknownError', code: 'TOOL_OUTCOME_UNKNOWN' }
+                    : { name: 'ToolNotStartedError', code: 'TOOL_NOT_STARTED' },
+            }, { surfaceOp: 'append', ...(entry.callSeq === undefined ? {} : { sourceEventSeqs: [entry.callSeq] }) });
+            this.pendingToolCalls.delete(callId);
+        }
     }
     /** One live model attempt per Pi assistant message; the frontend renders it. */
     openAttempt() {
@@ -652,6 +708,11 @@ export class PiAgent {
                     ...this.aborted ? { interrupted: true } : {},
                     stream: attempt.stream,
                 }, { surfaceOp: 'append' }).seq);
+                for (const block of blocks) {
+                    if (block.type !== 'tool-call')
+                        continue;
+                    this.pendingToolCalls.set(String(block.id), { turn: this.turn, step: this.step });
+                }
                 this.attempt = null;
                 return;
             }
@@ -669,6 +730,9 @@ export class PiAgent {
                     arguments: argumentsText,
                 });
                 this.toolCallSeqs.set(String(callId), callEvent.seq);
+                const pending = this.pendingToolCalls.get(String(callId));
+                if (pending !== undefined)
+                    pending.callSeq = callEvent.seq;
                 return;
             }
             case 'tool_execution_end': {
@@ -683,6 +747,7 @@ export class PiAgent {
                 });
                 const callSeq = this.toolCallSeqs.get(String(callId));
                 this.session.append('tool/result', { turn: this.turn, step: this.step, message }, { surfaceOp: 'append', ...(callSeq !== undefined ? { sourceEventSeqs: [callSeq] } : {}) });
+                this.pendingToolCalls.delete(String(callId));
                 return;
             }
             case 'agent_settled': {

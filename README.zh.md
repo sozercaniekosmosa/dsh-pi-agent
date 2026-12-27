@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**版本：0.3.3**
+**版本：0.3.4**
 
 [Русский](README.md) | **中文** | [English](README.en.md)
 
@@ -14,7 +14,7 @@
 
 ## 功能
 
-- 可为不同任务在 DSH 原生引擎和 Pi 之间切换。
+- 可为不同任务在 DSH 原生引擎和 Pi 之间切换，包括在当前会话中实时切换预设（Pi ↔ 原生循环），无需重建会话。
 - 完整的会话历史保存在 DSH 中，并在创建或恢复会话时传给 Pi。
 - 图片附件会以真实图片形式传给 Pi。
 - 子代理可通过 `pi -p` 运行。
@@ -35,7 +35,7 @@
    如果找不到 `pi`，请把 npm 全局可执行文件目录加入 `PATH`，或在插件配置中指定 `piPath`。
 3. 在 DSH 中安装插件：
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.3
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.4
    ```
 
 安装后，新建会话时选择 **PI 模式**。插件会自动应用 `dsh.bundle` 补丁。

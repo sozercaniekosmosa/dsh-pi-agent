@@ -19,6 +19,7 @@
 import { type Context } from '@deepseek-ai/cordis';
 import type { AgentFactory, AgentHandle, CreateAgentFromDataOptions, CreateAgentOptions, ResumeAgentOptions } from '@deepseek-ai/dsh-agent';
 import type { SessionData } from '@deepseek-ai/dsh-session-data';
+import type { SessionId } from '@deepseek-ai/dsh-session';
 /** Read one optional Host service without a package-level type dependency. */
 export declare function getService(ctx: Context, name: string): unknown;
 /** The native AgentLoop factory surface the dispatcher patches. */
@@ -40,10 +41,20 @@ interface ModeDispatcherOptions {
 /** Route create/resume calls to Pi or the native loop based on the session preset. */
 export declare class ModeAwareAgentFactory implements AgentFactory {
     private readonly options;
+    private readonly records;
+    private readonly switches;
     constructor(options: ModeDispatcherOptions);
     createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>;
     resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>;
     createFromData(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>;
+    /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
+    private track;
+    /** React to a durable preset change (stock API or dsh-preset-switcher). */
+    handlePresetSelected(sessionId: SessionId, presetId: string): void;
+    /** Dispose the old loop and resume the same durable session on the new engine. */
+    private switchEngine;
+    /** Compose the target preset on the replacement Agent, exactly like a fresh resume. */
+    private switchSetup;
     /** The preset recorded on a new session's creation metadata. */
     private presetForCreate;
     private presetForData;
@@ -55,7 +66,8 @@ export declare class ModeAwareAgentFactory implements AgentFactory {
     private presetForResume;
     private defaultPreset;
     /** Select the engine for one preset id. */
-    private route;
+    private engineFor;
+    private factoryFor;
 }
 /**
  * Patch the native loop's create/resume/createFromData entry points so every

@@ -18,9 +18,13 @@
  */
 
 import { symbols, type Context } from '@deepseek-ai/cordis'
+import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {
+  Agent,
   AgentFactory,
   AgentHandle,
+  AgentOptions,
+  AgentSetup,
   CreateAgentFromDataOptions,
   CreateAgentOptions,
   ResumeAgentOptions,
@@ -72,6 +76,7 @@ export function nativeAgentFactory(ctx: Context): NativeFactory | undefined {
 
 interface PresetHint {
   readonly defaultId?: string
+  mount?(ctx: Context, id?: string): Promise<unknown>
 }
 
 interface PresetDataService {
@@ -93,6 +98,17 @@ interface PresetRegistry {
     readonly order?: number
     readonly plugins: readonly PresetPluginRow[]
   }): Promise<() => Promise<void>>
+}
+
+type EngineKind = 'pi' | 'native'
+
+interface LiveAgentRecord {
+  readonly engine: EngineKind
+  readonly ownerCtx: Context
+  readonly agentOptions: AgentOptions | undefined
+  preset: string | undefined
+  readonly agent: Agent
+  handle: AgentHandle
 }
 
 interface ModeDispatcherOptions {
@@ -118,21 +134,119 @@ function presetFromLog(data: ReadonlySessionData): string | undefined {
 
 /** Route create/resume calls to Pi or the native loop based on the session preset. */
 export class ModeAwareAgentFactory implements AgentFactory {
+  private readonly records = new Map<SessionId, LiveAgentRecord>()
+  private readonly switches = new Map<SessionId, Promise<void>>()
+
   constructor(private readonly options: ModeDispatcherOptions) {}
 
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
     const preset = this.presetForCreate(options)
-    return this.route(preset).createAgent(ownerCtx, options)
+    const engine = this.engineFor(preset)
+    const handle = await this.factoryFor(engine).createAgent(ownerCtx, options)
+    return this.track(engine, preset, ownerCtx, options.agentOptions, handle)
   }
 
   async resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle> {
     const preset = await this.presetForResume(options.resumeSessionId, options.signal)
-    return this.route(preset).resume(ownerCtx, options)
+    const engine = this.engineFor(preset)
+    const handle = await this.factoryFor(engine).resume(ownerCtx, options)
+    return this.track(engine, preset, ownerCtx, options.agentOptions, handle)
   }
 
   async createFromData(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle> {
     const preset = this.presetForData(data)
-    return this.route(preset).createFromData(ownerCtx, data, options)
+    const engine = this.engineFor(preset)
+    const handle = await this.factoryFor(engine).createFromData(ownerCtx, data, options)
+    return this.track(engine, preset, ownerCtx, options.agentOptions, handle)
+  }
+
+  /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
+  private track(
+    engine: EngineKind,
+    preset: string | undefined,
+    ownerCtx: Context,
+    agentOptions: AgentOptions | undefined,
+    handle: AgentHandle,
+  ): AgentHandle {
+    const id = handle.agent.id
+    const record: LiveAgentRecord = {
+      engine,
+      ownerCtx,
+      agentOptions,
+      preset,
+      agent: handle.agent,
+      handle,
+    }
+    const wrapped: AgentHandle = {
+      agent: handle.agent,
+      dispose: async () => {
+        if (this.records.get(id) === record) this.records.delete(id)
+        await handle.dispose()
+      },
+    }
+    record.handle = wrapped
+    this.records.set(id, record)
+    return wrapped
+  }
+
+  /** React to a durable preset change (stock API or dsh-preset-switcher). */
+  handlePresetSelected(sessionId: SessionId, presetId: string): void {
+    const record = this.records.get(sessionId)
+    if (record === undefined) return
+    // Same-engine is a no-op only when no switch is already queued: if one is
+    // pending (e.g. waiting for a running turn), this event is the newer user
+    // intent and must be queued behind it so the session ends on this preset.
+    if (this.engineFor(presetId) === record.engine && !this.switches.has(sessionId)) {
+      record.preset = presetId
+      return
+    }
+    const tail = this.switches.get(sessionId) ?? Promise.resolve()
+    const next = tail.catch(() => undefined).then(() => this.switchEngine(sessionId, presetId))
+    this.switches.set(sessionId, next.then(() => undefined, () => undefined))
+    void next.catch((error: unknown) => {
+      this.options.trace?.(`live engine switch FAILED id=${String(sessionId)} preset=${presetId}: ${String(error)}`)
+    })
+  }
+
+  /** Dispose the old loop and resume the same durable session on the new engine. */
+  private async switchEngine(sessionId: SessionId, presetId: string): Promise<void> {
+    const record = this.records.get(sessionId)
+    if (record === undefined) return
+    const target = this.engineFor(presetId)
+    if (target === record.engine) {
+      record.preset = presetId
+      return
+    }
+    this.options.trace?.(
+      `live engine switch id=${String(sessionId)} ${record.engine}->${target} preset=${presetId}`,
+    )
+    const liveModel = record.agent.model?.current?.()
+    const agentOptions = liveModel === undefined
+      ? record.agentOptions
+      : { ...record.agentOptions, ...liveModel }
+    // A running turn keeps its current driver until idle; swapping mid-stream
+    // would lose the settlement events the frontend is still rendering.
+    if (record.agent.status === 'running') {
+      await record.agent.whenIdle()
+    }
+    if (this.records.get(sessionId) !== record) return
+    await record.handle.dispose()
+    if (this.records.get(sessionId) === record) this.records.delete(sessionId)
+    const handle = await this.factoryFor(target).resume(record.ownerCtx, {
+      resumeSessionId: sessionId,
+      ...(agentOptions === undefined ? {} : { agentOptions }),
+      setup: this.switchSetup(presetId),
+    })
+    this.track(target, presetId, record.ownerCtx, agentOptions, handle)
+  }
+
+  /** Compose the target preset on the replacement Agent, exactly like a fresh resume. */
+  private switchSetup(presetId: string): AgentSetup {
+    return async (agentCtx) => {
+      installModelSelection(agentCtx)
+      const presets = getService(this.options.host, 'agentPresets') as PresetHint | undefined
+      if (presets?.mount !== undefined) await presets.mount(agentCtx, presetId)
+    }
   }
 
   /** The preset recorded on a new session's creation metadata. */
@@ -177,12 +291,16 @@ export class ModeAwareAgentFactory implements AgentFactory {
   }
 
   /** Select the engine for one preset id. */
-  private route(preset: string | undefined): AgentFactory {
+  private engineFor(preset: string | undefined): EngineKind {
     const usePi = preset === undefined || preset === ''
       ? this.options.fallback === 'pi'
       : preset === this.options.piPresetId
     this.options.trace?.(`mode dispatch preset=${preset ?? '<none>'} engine=${usePi ? 'pi' : 'native'}`)
-    return usePi ? this.options.pi : this.options.native
+    return usePi ? 'pi' : 'native'
+  }
+
+  private factoryFor(engine: EngineKind): AgentFactory {
+    return engine === 'pi' ? this.options.pi : this.options.native
   }
 }
 
@@ -236,7 +354,23 @@ export function installModeDispatcher(
     }
     delete (target as unknown as Record<string, unknown>)[key]
   }
+  const events = ctx as unknown as {
+    on?: (
+      name: string,
+      listener: (sessionId: SessionId, presetId: string) => void,
+      options?: { readonly global?: boolean },
+    ) => (() => void) | undefined
+  }
+  let offPreset: (() => void) | undefined
+  try {
+    offPreset = events.on?.('agent-preset/selected', (sessionId, presetId) => {
+      dispatcher.handlePresetSelected(sessionId, presetId)
+    }, { global: true })
+  } catch (error: unknown) {
+    options.trace?.(`preset change listener failed: ${String(error)}`)
+  }
   ctx.effect(() => () => {
+    offPreset?.()
     restore('createAgent', ownCreate)
     restore('resume', ownResume)
     restore('createFromData', ownCreateFromData)

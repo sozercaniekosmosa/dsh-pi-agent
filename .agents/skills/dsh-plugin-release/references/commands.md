@@ -7,10 +7,18 @@ Use `PLUGIN`, `PKG`, `OWNER`, `REPO`, `VERSION` as placeholders.
 ```bash
 cd <plugin-repo>
 git status --short
-npm test
+npm test   # MANDATORY GATE: build + full suite must be green (0 fail) before anything below.
+           # Red suite = stop: no pack/commit/tag/publish/profile sync, no skipping tests.
+# Regression tests for the mode-switch incident — run explicitly after any
+# change to src/mode.ts or src/pi-agent.ts (npm test already includes them,
+# but name them so a changed test script cannot silently drop them):
+node --test test/mode-switch.test.mjs test/pi-agent-resume-turn.test.mjs test/interrupted-tool-result.test.mjs
 npm pack --pack-destination /tmp/pack-check
 tar -tzf /tmp/pack-check/${PKG}-${VERSION}.tgz | sort
 ```
+
+Re-run `npm test` after the final committed `dist/` rebuild — the tests import
+`dist/`, so a result from before the rebuild does not cover the shipped code.
 
 ## README preview approval gate
 

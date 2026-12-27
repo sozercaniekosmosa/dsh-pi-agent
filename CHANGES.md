@@ -5,6 +5,44 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
 `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
 0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
 
+## 0.3.4
+
+### Live preset switch between Pi and native DSH loop
+
+- `src/mode.ts`: `ModeAwareAgentFactory` now tracks every live Agent it creates
+  and listens to `agent-preset/selected`. If a session that was started on Pi
+  is switched to a native preset (for example PTC) via `dsh-preset-switcher` or
+  the stock preset API, the old Pi handle is disposed after the current turn
+  settles and the same durable session is resumed on the native loop with the
+  target preset composed in `setup` (model selection + `agentPresets.mount`).
+  Switching a native session back to `pi` performs the reverse handoff and
+  rebuilds the Pi history from the DSH log. A preset event that arrives while
+  a switch is already queued (for example during a running turn) is queued
+  behind it rather than treated as a same-engine no-op, so back-to-back flips
+  end on the last selected preset.
+- `test/mode-switch.test.mjs`: covers Pi -> native -> Pi handoff and waiting for
+  a running turn before disposing the old loop, same-engine/unknown/disposed
+  no-ops, rapid-flip serialization, and the `installModeDispatcher` wiring of
+  the global `agent-preset/selected` event (teardown restores the factory);
+  also resume/`createFromData` routing by the latest durable preset, dispose
+  during a queued switch, failed target resume, and model carry-over.
+- `src/pi-agent.ts`: a resumed Pi driver now starts from the highest durable
+  `turn/start` number already in the session log instead of resetting to 1.
+  Previously Standard -> PI wrote a second `turn: 1` (after the native turn),
+  which DSH v4 rejects as corrupt on the next resume, so switching back to
+  Standard disposed PI and failed to bring the native loop up. The new
+  `test/pi-agent-resume-turn.test.mjs` asserts the next turn is 2.
+
+### Interrupted tool calls close with valid DSH repairs
+
+- `src/pi-agent.ts`: a step that ends while an advertised assistant tool call
+  has no result now appends the canonical DSH `tool/result` repair
+  (`TOOL_NOT_STARTED` when no `tool/call` was recorded, `TOOL_OUTCOME_UNKNOWN`
+  when the call was recorded without a result) before `step/end`. This keeps
+  aborted or malformed tool calls from leaving a session log that DSH v4
+  rejects as corrupt on resume.
+- `test/interrupted-tool-result.test.mjs`: covers both repair shapes and ids.
+
 ## 0.3.3
 
 ### Project skills in PI mode
