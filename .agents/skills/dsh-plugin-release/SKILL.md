@@ -52,7 +52,7 @@ Apply the user's README rules:
 - Put the version at the **very top**, immediately after the title:
   `**Версия: X.Y.Z**` / `**版本：X.Y.Z**` / `**Version: X.Y.Z**`.
 - Put language links at the **very top** right after the title/version area:
-  `**Русский** | [中文](README.zh.md) | [English](README.en.md)` — Russian is default; Chinese and English are links.
+  `**Русский** | [中文](README-zh.md) | [English](README-en.md)` — Russian is default; Chinese and English are links. Use `README-zh.md` / `README-en.md` (hyphen, not `README.zh.md`): npm auto-picks a `README.*` match as package readme (here it chose `README.zh.md`, and npmjs.com then shows “This package does not have a README”).
 - Main `README.md`: concise, in order **Russian → Chinese → English**.
 - Move long details into `DETAILS.md`, `DETAILS.zh.md`, `DETAILS.en.md` and link to them from README (use absolute GitHub URLs so links work on npm too).
 - Add `DETAILS*.md` to `package.json` → `files`.
@@ -100,7 +100,7 @@ Before committing, check `git status` carefully. Never commit an embedded repo d
 
 Before any publishing action (commit/push/tag, GitHub Release, npm publish, catalog PR, or updating live local installations), show the user the final result for approval:
 
-1. Show the final `README.md` text (all language sections) and mention the localized `README.zh.md` / `README.en.md` files.
+1. Show the final `README.md` text (all language sections) and mention the localized `README-zh.md` / `README-en.md` files.
 2. Show the screenshots that will appear in README: display/open the image files when the environment supports images, and/or provide their paths/preview links.
 3. Ask for explicit approval (e.g. «согласовано?», «публиковать?»).
 4. If the user requests changes, apply them and show the updated README + screenshots again.
@@ -204,6 +204,7 @@ When paused on npm, the final message must make the continuation point explicit:
 - A green suite against a stale `dist/` proves nothing: tests import `dist/`, so rebuild (`npm test` does) before trusting a result, and re-run after the final committed build.
 - Mode-switch regressions are silent without their tests: the `agent-preset/selected` wiring, turn numbering on resume, and interrupted-tool-call repairs each corrupted sessions only on the *next* resume. Keep `test/mode-switch.test.mjs`, `test/pi-agent-resume-turn.test.mjs`, and `test/interrupted-tool-result.test.mjs` green and never drop them from the run.
 - `npm pack` only includes `README*` automatically; explicitly add `DETAILS*` to `files`.
+- Never name localized READMEs `README.<locale>.md`: npm's `{README,README.*}` glob picks them as `readmeFilename`, and npmjs.com shows “This package does not have a README”. Use `README-zh.md` / `README-en.md`.
 - Relative README links may break on npm; use GitHub raw/blob URLs for images/details when visible on npm.
 - npm auth tokens can silently expire: verify with `npm whoami`.
 - On npm failure, hand off and keep a checkpoint; do not restart the release after the user publishes. Verify with `npm view <package>@<version>` and resume from the next unfinished step.

@@ -18,6 +18,16 @@
  */
 import { symbols } from '@deepseek-ai/cordis';
 import { installModelSelection } from '@deepseek-ai/dsh-agent';
+/** Render an error (including AggregateError members) for the diagnostics sink. */
+function describeError(error) {
+    if (error instanceof AggregateError) {
+        const members = error.errors.map((member) => describeError(member)).join('; ');
+        return `${error.message} [${members}]`;
+    }
+    if (error instanceof Error)
+        return error.stack ?? `${error.name}: ${error.message}`;
+    return String(error);
+}
 /** Read one optional Host service without a package-level type dependency. */
 export function getService(ctx, name) {
     const getter = ctx.get;
@@ -84,7 +94,21 @@ export class ModeAwareAgentFactory {
         return this.track(engine, preset, ownerCtx, options.agentOptions, handle);
     }
     async resume(ownerCtx, options) {
-        const preset = await this.presetForResume(options.resumeSessionId, options.signal);
+        const id = options.resumeSessionId;
+        // A preset switch replaces the loop asynchronously (dispose old, resume
+        // same durable session). DSH reacts to the disposal by promoting the
+        // session back to a live agent, so a second resume can arrive in the gap
+        // between the two halves of the handoff. Let the switch finish and hand
+        // back the live replacement it installed (if any); racing it to the single
+        // writer only makes the loser fail with SessionAlreadyOwned and leaves the
+        // UI pointing at a dead request.
+        await this.switches.get(id);
+        const live = this.records.get(id);
+        if (live !== undefined) {
+            this.options.trace?.(`resume joined live ${live.engine} id=${String(id)}`);
+            return this.borrow(live);
+        }
+        const preset = await this.presetForResume(id, options.signal);
         const engine = this.engineFor(preset);
         const handle = await this.factoryFor(engine).resume(ownerCtx, options);
         return this.track(engine, preset, ownerCtx, options.agentOptions, handle);
@@ -118,6 +142,17 @@ export class ModeAwareAgentFactory {
         this.records.set(id, record);
         return wrapped;
     }
+    /**
+     * A non-owning handle for a live replacement already installed by a switch.
+     * Callers that raced the handoff (DSH's background session promotion) do not
+     * own this agent; disposing it must not tear down the session's new loop.
+     */
+    borrow(record) {
+        return {
+            agent: record.agent,
+            dispose: async () => undefined,
+        };
+    }
     /** React to a durable preset change (stock API or dsh-preset-switcher). */
     handlePresetSelected(sessionId, presetId) {
         const record = this.records.get(sessionId);
@@ -132,9 +167,14 @@ export class ModeAwareAgentFactory {
         }
         const tail = this.switches.get(sessionId) ?? Promise.resolve();
         const next = tail.catch(() => undefined).then(() => this.switchEngine(sessionId, presetId));
-        this.switches.set(sessionId, next.then(() => undefined, () => undefined));
+        const settled = next.then(() => undefined, () => undefined);
+        this.switches.set(sessionId, settled);
+        void settled.then(() => {
+            if (this.switches.get(sessionId) === settled)
+                this.switches.delete(sessionId);
+        });
         void next.catch((error) => {
-            this.options.trace?.(`live engine switch FAILED id=${String(sessionId)} preset=${presetId}: ${String(error)}`);
+            this.options.trace?.(`live engine switch FAILED id=${String(sessionId)} preset=${presetId}: ${describeError(error)}`);
         });
     }
     /** Dispose the old loop and resume the same durable session on the new engine. */
@@ -152,21 +192,54 @@ export class ModeAwareAgentFactory {
         const agentOptions = liveModel === undefined
             ? record.agentOptions
             : { ...record.agentOptions, ...liveModel };
-        // A running turn keeps its current driver until idle; swapping mid-stream
-        // would lose the settlement events the frontend is still rendering.
-        if (record.agent.status === 'running') {
+        // A running turn (or a maintenance job such as standalone compaction) keeps
+        // its current driver until idle; swapping mid-stream would lose settlement
+        // events the frontend is still rendering and can cancel the maintenance.
+        // whenIdle() follows the activity promise across a turn -> maintenance
+        // handoff. A previously rejected driver promise must not prevent disposal:
+        // teardown still has to reach the old loop's resources.
+        this.options.trace?.(`live engine switch waiting for turn id=${String(sessionId)}`);
+        try {
             await record.agent.whenIdle();
         }
+        catch (error) {
+            this.options.trace?.(`live engine switch wait FAILED id=${String(sessionId)}: ${describeError(error)}`);
+        }
+        this.options.trace?.(`live engine switch turn settled id=${String(sessionId)}`);
         if (this.records.get(sessionId) !== record)
             return;
-        await record.handle.dispose();
+        this.options.trace?.(`live engine switch disposing ${record.engine} id=${String(sessionId)}`);
+        let disposeFailure;
+        try {
+            await record.handle.dispose();
+        }
+        catch (error) {
+            disposeFailure = error;
+            this.options.trace?.(`live engine switch dispose FAILED id=${String(sessionId)}: ${describeError(error)}`);
+        }
+        this.options.trace?.(`live engine switch disposed ${record.engine} id=${String(sessionId)}`);
         if (this.records.get(sessionId) === record)
             this.records.delete(sessionId);
+        if (disposeFailure !== undefined) {
+            // Teardown collects failures and only reports them after detaching the
+            // old Agent, closing its Session data and releasing the writer. A late
+            // failure (for example a rejected driver promise or a plugin disposer)
+            // therefore leaves the session free for the replacement loop. Continue
+            // when the registry confirms the old Agent is gone; never run two loops
+            // for the same session when it is still registered.
+            const registry = getService(this.options.host, 'agents');
+            const registered = typeof registry?.get === 'function' ? registry.get(sessionId) : undefined;
+            if (registered !== undefined)
+                throw disposeFailure;
+            this.options.trace?.(`live engine switch continuing after dispose error id=${String(sessionId)}`);
+        }
+        this.options.trace?.(`live engine switch resuming ${target} id=${String(sessionId)}`);
         const handle = await this.factoryFor(target).resume(record.ownerCtx, {
             resumeSessionId: sessionId,
             ...(agentOptions === undefined ? {} : { agentOptions }),
             setup: this.switchSetup(presetId),
         });
+        this.options.trace?.(`live engine switch resumed ${target} id=${String(sessionId)}`);
         this.track(target, presetId, record.ownerCtx, agentOptions, handle);
     }
     /** Compose the target preset on the replacement Agent, exactly like a fresh resume. */

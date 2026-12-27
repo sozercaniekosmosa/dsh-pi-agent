@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**Version: 0.3.4**
+**Version: 0.3.6**
 
 [Multilingual README](README.md) | [中文](DETAILS.zh.md) | **English**
 
@@ -129,7 +129,7 @@ The package ships a `dsh.bundle` manifest (`cordis.patch.yml` at its root) and a
 prebuilt `dist/`, so an install needs no profile edit and no local build:
 
 ```bash
-dsh plugin --profile <name> add dsh-pi-agent@0.3.4
+dsh plugin --profile <name> add dsh-pi-agent@0.3.6
 # or directly from GitHub:
 dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
 ```
@@ -160,7 +160,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 A self-built tarball installs the same way:
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.4.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.6.tgz"
 ```
 
 ### Mounting on DSH 0.3.x

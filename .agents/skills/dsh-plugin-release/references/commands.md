@@ -24,7 +24,7 @@ Re-run `npm test` after the final committed `dist/` rebuild — the tests import
 
 Before any publishing command:
 
-1. Show the final `README.md` text and note `README.zh.md` / `README.en.md`.
+1. Show the final `README.md` text and note `README-zh.md` / `README-en.md`.
 2. Show the screenshots (render/open images if supported, plus paths/links).
 3. Wait for explicit user approval. If changes are requested, edit and re-show.
 4. Only after approval proceed to GitHub/npm/catalog/profile steps.

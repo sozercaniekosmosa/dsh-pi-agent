@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**Версия: 0.3.4**
+**Версия: 0.3.6**
 
 [Кратко](README.md) | [中文](DETAILS.zh.md) | [English](DETAILS.en.md)
 
@@ -126,7 +126,7 @@ Pi — минималистичный harness: системный промпт ~
 собирать локально:
 
 ```bash
-dsh plugin --profile <name> add dsh-pi-agent@0.3.4
+dsh plugin --profile <name> add dsh-pi-agent@0.3.6
 # или напрямую из GitHub:
 dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
 ```
@@ -158,7 +158,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 Самостоятельно собранный tarball устанавливается так же:
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.4.tgz"
+dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.6.tgz"
 ```
 
 ### Ручное монтирование на DSH 0.3.x

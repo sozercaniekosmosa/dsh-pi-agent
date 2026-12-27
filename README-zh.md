@@ -1,8 +1,8 @@
 # dsh-pi-agent
 
-**版本：0.3.4**
+**版本：0.3.6**
 
-[Русский](README.md) | **中文** | [English](README.en.md)
+[Русский](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/README.md) | **中文** | [English](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/README-en.md)
 
 ## 截图
 
@@ -35,13 +35,13 @@
    如果找不到 `pi`，请把 npm 全局可执行文件目录加入 `PATH`，或在插件配置中指定 `piPath`。
 3. 在 DSH 中安装插件：
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.4
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.6
    ```
 
 安装后，新建会话时选择 **PI 模式**。插件会自动应用 `dsh.bundle` 补丁。
 
 ## 文档
 
-详细说明、配置、手动挂载、子代理、Windows 和诊断：[DETAILS.zh.md](DETAILS.zh.md)。
+详细说明、配置、手动挂载、子代理、Windows 和诊断：[DETAILS.zh.md](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/DETAILS.zh.md)。
 
-更新记录：[CHANGES.md](CHANGES.md)。
+更新记录：[CHANGES.md](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/CHANGES.md)。

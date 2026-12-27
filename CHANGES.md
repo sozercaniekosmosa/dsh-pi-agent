@@ -5,6 +5,44 @@ Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
 `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
 0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
 
+## 0.3.6
+
+### npm package page shows the main README again
+
+- Renamed the localized readmes to `README-zh.md` / `README-en.md`. npm's
+  package normalizer picks the first match of `{README,README.*}` as
+  `readmeFilename`; here it selected `README.zh.md`, so npmjs.com reported
+  "This package does not have a README" and the registry stored the Chinese
+  translation as the package readme. With the hyphenated names only
+  `README.md` matches, and the npm page renders the main readme again.
+- README language links now use absolute GitHub URLs (they work from npm and
+  from the repository), and the release skill documents the naming pitfall.
+
+## 0.3.5
+
+### Live switch survives DSH's background re-promotion
+
+- `src/mode.ts`: a `ctx.agents.resume` that DSH sends while a preset switch is
+  between disposing the old loop and publishing its replacement now waits for
+  that switch and borrows the live new agent instead of racing it to the
+  session's single-writer lock. Losing that race made the UI's background
+  promotion fail with `SessionAlreadyOwned` even though the switch had
+  succeeded, or left a resumed session pointing at a dead request. A borrow
+  handle never disposes the replacement agent.
+- `src/mode.ts`: the switch now always waits for the old agent's `whenIdle()`
+  before disposal, so standalone maintenance such as automatic DCP compaction
+  is allowed to settle instead of being cancelled or raced mid-flight. A
+  rejected idle promise is traced but does not skip teardown.
+- `src/mode.ts`: native `AgentLoop` teardown may report a failure after it has
+  already detached the agent and released the session writer. The switch now
+  logs that error and continues when the host agent registry confirms the old
+  agent is gone; it still aborts (and never starts a second loop) while the old
+  agent remains registered. Errors are rendered with their stack and
+  `AggregateError` members in the debug trace.
+- `test/mode-switch.test.mjs`: covers the resume-vs-switch race and borrowed
+  handle, continuing after a late teardown error, and refusing to start a
+  replacement while the old agent is still live.
+
 ## 0.3.4
 
 ### Live preset switch between Pi and native DSH loop

@@ -414,3 +414,161 @@ test('live switch without a live model falls back to the original agentOptions',
   const resume = calls.find((call) => call.method === 'resume')
   assert.deepEqual(resume?.agentOptions, { cwd: 'D:/work', provider: 'created', model: 'created' })
 })
+
+test('a resume that races a live switch waits for it and reuses the replacement agent', async () => {
+  const calls = []
+  const mounted = []
+  const gate = Promise.withResolvers()
+  const pi = fakeFactory('pi', calls)
+  const createPi = pi.createAgent
+  pi.createAgent = async (ownerCtx, options) => {
+    const handle = await createPi(ownerCtx, options)
+    const dispose = handle.dispose
+    handle.dispose = async () => {
+      calls.push({ kind: 'pi', method: 'dispose-start' })
+      await gate.promise
+      await dispose()
+    }
+    return handle
+  }
+  const dispatcher = new ModeAwareAgentFactory({
+    host: hostWithPresets(mounted),
+    piPresetId: 'pi',
+    fallback: 'native',
+    pi,
+    native: fakeFactory('native', calls),
+    trace: () => {},
+  })
+  const ownerCtx = new Context()
+  await dispatcher.createAgent(ownerCtx, {
+    sessionId: 'session-racing-resume',
+    meta: { agentPreset: 'pi' },
+  })
+
+  dispatcher.handlePresetSelected('session-racing-resume', 'ptc')
+  await tick()
+  // DSH's background promotion can resume the session in the gap after the
+  // old agent was removed. It must not race the switch to the single writer.
+  let joined
+  const joining = dispatcher.resume(ownerCtx, { resumeSessionId: 'session-racing-resume' })
+    .then((handle) => { joined = handle })
+  await tick()
+  assert.equal(joined, undefined)
+  gate.resolve()
+  await joining
+  await tick()
+  assert.deepEqual(calls, [
+    { kind: 'pi', method: 'create', preset: 'pi' },
+    { kind: 'pi', method: 'dispose-start' },
+    { kind: 'pi', method: 'dispose' },
+    { kind: 'native', method: 'resume', sessionId: 'session-racing-resume', agentOptions: { provider: 'test', model: 'm' } },
+  ])
+  // The late caller borrowed the replacement; disposing its handle must not
+  // tear the live switched agent down.
+  await joined.dispose()
+  assert.equal(calls.filter((call) => call.method === 'dispose').length, 1)
+  // The borrowed agent is the live one: a later flip still swaps it back.
+  dispatcher.handlePresetSelected('session-racing-resume', 'pi')
+  await tick()
+  assert.deepEqual(calls.slice(4), [
+    { kind: 'native', method: 'dispose' },
+    { kind: 'pi', method: 'resume', sessionId: 'session-racing-resume', agentOptions: { provider: 'test', model: 'm' } },
+  ])
+})
+
+test('a dispose error reported after the old agent detached does not abort the switch', async () => {
+  const calls = []
+  const mounted = []
+  const traces = []
+  const registry = new Map()
+  const pi = fakeFactory('pi', calls)
+  const createPi = pi.createAgent
+  pi.createAgent = async (ownerCtx, options) => {
+    const handle = await createPi(ownerCtx, options)
+    handle.dispose = async (orig) => {
+      calls.push({ kind: 'pi', method: 'dispose' })
+      registry.delete(options.sessionId)
+      throw new Error('late teardown failure after detach')
+    }
+    return handle
+  }
+  const host = {
+    get(name) {
+      if (name === 'agents') return { get: (id) => registry.get(id) }
+      if (name === 'agentPresets') return hostWithPresets(mounted).get(name)
+      return undefined
+    },
+  }
+  const dispatcher = new ModeAwareAgentFactory({
+    host,
+    piPresetId: 'pi',
+    fallback: 'native',
+    pi,
+    native: fakeFactory('native', calls),
+    trace: (line) => traces.push(line),
+  })
+  const ownerCtx = new Context()
+  const initial = await dispatcher.createAgent(ownerCtx, {
+    sessionId: 'session-late-dispose-error',
+    meta: { agentPreset: 'pi' },
+  })
+  registry.set('session-late-dispose-error', initial.agent)
+
+  dispatcher.handlePresetSelected('session-late-dispose-error', 'ptc')
+  await tick()
+  // Native resume proceeded even though the old teardown reported a failure.
+  assert.deepEqual(calls, [
+    { kind: 'pi', method: 'create', preset: 'pi' },
+    { kind: 'pi', method: 'dispose' },
+    { kind: 'native', method: 'resume', sessionId: 'session-late-dispose-error', agentOptions: { provider: 'test', model: 'm' } },
+  ])
+  assert.equal(traces.some((line) => line.includes('dispose FAILED')), true)
+  assert.equal(traces.some((line) => line.includes('continuing after dispose error')), true)
+  assert.equal(traces.some((line) => line.includes('live engine switch FAILED')), false)
+})
+
+test('a dispose error leaves a still-registered old agent untouched and does not start a second loop', async () => {
+  const calls = []
+  const mounted = []
+  const traces = []
+  const registry = new Map()
+  const pi = fakeFactory('pi', calls)
+  const createPi = pi.createAgent
+  pi.createAgent = async (ownerCtx, options) => {
+    const handle = await createPi(ownerCtx, options)
+    handle.dispose = async () => {
+      calls.push({ kind: 'pi', method: 'dispose' })
+      throw new Error('dispose refused while agent is still live')
+    }
+    return handle
+  }
+  const host = {
+    get(name) {
+      if (name === 'agents') return { get: (id) => registry.get(id) }
+      if (name === 'agentPresets') return hostWithPresets(mounted).get(name)
+      return undefined
+    },
+  }
+  const dispatcher = new ModeAwareAgentFactory({
+    host,
+    piPresetId: 'pi',
+    fallback: 'native',
+    pi,
+    native: fakeFactory('native', calls),
+    trace: (line) => traces.push(line),
+  })
+  const initial = await dispatcher.createAgent(new Context(), {
+    sessionId: 'session-refused-dispose',
+    meta: { agentPreset: 'pi' },
+  })
+  registry.set('session-refused-dispose', initial.agent)
+
+  dispatcher.handlePresetSelected('session-refused-dispose', 'ptc')
+  await tick()
+  assert.deepEqual(calls, [
+    { kind: 'pi', method: 'create', preset: 'pi' },
+    { kind: 'pi', method: 'dispose' },
+  ])
+  assert.equal(traces.some((line) => line.includes('live engine switch FAILED')), true)
+  assert.equal(traces.some((line) => line.includes('continuing after dispose error')), false)
+})

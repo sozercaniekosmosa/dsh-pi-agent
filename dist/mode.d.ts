@@ -49,6 +49,12 @@ export declare class ModeAwareAgentFactory implements AgentFactory {
     createFromData(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>;
     /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
     private track;
+    /**
+     * A non-owning handle for a live replacement already installed by a switch.
+     * Callers that raced the handoff (DSH's background session promotion) do not
+     * own this agent; disposing it must not tear down the session's new loop.
+     */
+    private borrow;
     /** React to a durable preset change (stock API or dsh-preset-switcher). */
     handlePresetSelected(sessionId: SessionId, presetId: string): void;
     /** Dispose the old loop and resume the same durable session on the new engine. */
