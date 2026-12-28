@@ -130,6 +130,17 @@ export declare class PiAgent implements Agent {
     private runTurn;
     private waitSettled;
     private openStep;
+    /**
+     * DSH v4 requires a protected `system/message` at the head of the surface
+     * before any user/assistant/tool message. The native loop writes one on its
+     * first step; the Pi loop must do the same, otherwise a later Pi → native
+     * switch appends the native system message mid-surface and the session log
+     * becomes corrupt on the next resume. An empty system message carries no
+     * prompt (nothing is injected into Pi or relayed to a future native turn)
+     * while still establishing the protected head.
+     */
+    private appendSystemHeadIfNeeded;
+    private hasSurfaceHead;
     private closeStep;
     /**
      * Close every tool call advertised by an assistant message before a step

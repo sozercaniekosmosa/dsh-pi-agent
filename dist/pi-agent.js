@@ -18,7 +18,7 @@
  */
 import { createScope } from '@deepseek-ai/dsh-scope';
 import { agentEvents, } from '@deepseek-ai/dsh-agent';
-import { AssistantStreamAccumulator, LlmAttemptId, ToolCallId, createAssistantMessage, createToolResultMessage, } from '@deepseek-ai/dsh-llm';
+import { AssistantStreamAccumulator, LlmAttemptId, ToolCallId, createAssistantMessage, createSystemMessage, createToolResultMessage, } from '@deepseek-ai/dsh-llm';
 import { PiRpcClient } from "./rpc-client.js";
 /**
  * Driver-owned inbox for the Pi loop.
@@ -528,6 +528,7 @@ export class PiAgent {
                 return;
             }
             this.openStep();
+            this.appendSystemHeadIfNeeded(turn, this.step);
             this.session.append('user/message', primary, { surfaceOp: 'append' });
             const steerText = claimed
                 .slice(0, -1)
@@ -576,6 +577,45 @@ export class PiAgent {
         this.step += 1;
         this.stepOpen = true;
         this.session.append('step/start', { turn: this.turn, step: this.step });
+    }
+    /**
+     * DSH v4 requires a protected `system/message` at the head of the surface
+     * before any user/assistant/tool message. The native loop writes one on its
+     * first step; the Pi loop must do the same, otherwise a later Pi → native
+     * switch appends the native system message mid-surface and the session log
+     * becomes corrupt on the next resume. An empty system message carries no
+     * prompt (nothing is injected into Pi or relayed to a future native turn)
+     * while still establishing the protected head.
+     */
+    appendSystemHeadIfNeeded(turn, step) {
+        if (this.hasSurfaceHead())
+            return;
+        try {
+            this.session.append('system/message', {
+                turn,
+                step,
+                message: createSystemMessage(''),
+            }, { surfaceOp: 'append' });
+        }
+        catch {
+            // A pre-existing log without a head cannot be repaired retroactively by
+            // prepending; leave it to the host rather than failing the turn.
+        }
+    }
+    hasSurfaceHead() {
+        for (const event of this.session.snapshotEvents()) {
+            switch (event.type) {
+                case 'system/message':
+                case 'developer/message':
+                case 'user/message':
+                case 'assistant/message':
+                case 'tool/result':
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return false;
     }
     closeStep() {
         if (!this.stepOpen)

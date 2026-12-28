@@ -1,9 +1,38 @@
 # Changes relative to upstream (Micheleww/dsh-pi-agent)
 
-Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.2**
-(`@deepseek-ai/cordis` 4.2, `dsh-agent`, `dsh-llm`, `dsh-session`,
+Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.5**
+(`@deepseek-ai/cordis` 4.2.1, `dsh-agent`, `dsh-llm`, `dsh-session`,
 `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
-0.3.0-rc.2) and keeps the earlier 0.2.x compatibility notes below.
+0.3.0-rc.5) and keeps the earlier 0.2.x compatibility notes below.
+
+## 0.3.7
+
+### DSH 0.3.0-rc.5 compatibility: protected system head for new PI sessions
+
+- `src/pi-agent.ts`: a fresh Pi session now writes an empty protected
+  `system/message` (`createSystemMessage('')`) after its first `step/start` and
+  before its first `user/message`. DSH v4 requires a `system/message` to be the
+  protected first surface node. Previously the Pi-first turn had no head, so a
+  later switch to a native preset appended the native prompt mid-surface and
+  the next resume failed with
+  `SessionFormatError: system/message requires a protected first surface head`.
+  The empty message stores no prompt and is not sent to Pi or to a later native
+  turn.
+- Existing logs that already have a surface but no system head are never given
+  a retroactive mid-surface `system/message`; Pi can still resume and continue
+  them, while switching such legacy logs to a native preset would need a
+  separate log repair.
+- `test/session-format.test.mjs`: validator-backed regression tests now encode
+  and decode the log through `releasedV4SessionFormatCodec`, then run
+  `restoreReleasedV4Artifact` with DSH's `KNOWN_SESSION_EVENT_TYPES`. Covers a
+  fresh PI session, PI -> native -> PI resume, the next turn after a native
+  turn, and a legacy Pi log without a head. On the pre-fix code the first two
+  fail with the exact DSH v4 error above.
+- devDependencies and peerDependencies aligned to DSH `0.3.0-rc.5`
+  (`@deepseek-ai/cordis` 4.2.1, `@deepseek-ai/schemastery` 3.20.1), with
+  `@deepseek-ai/dsh-session-format` and
+  `@deepseek-ai/dsh-session-format-v3-to-v4` added as devDependencies for the
+  validator test.
 
 ## 0.3.6
 

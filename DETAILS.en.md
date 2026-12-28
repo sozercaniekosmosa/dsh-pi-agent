@@ -1,12 +1,12 @@
 # dsh-pi-agent
 
-**Version: 0.3.6**
+**Version: 0.3.7**
 
 [Multilingual README](README.md) | [中文](DETAILS.zh.md) | **English**
 
 > **This is a port.** The original plugin by [@Micheleww](https://github.com/Micheleww)
 > ([Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)) targeted DSH
-> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.3.x** (verified on 0.3.0-rc.2 and 0.3.0-rc.5), with
+> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.3.x** (verified on 0.3.0-rc.5), with
 > mode-aware preset routing, a Windows launch fix, race-free startup preset
 > registration, durable inbox/persistence wiring, and `dist/` committed so a
 > `git` install works out of the box. See
@@ -112,7 +112,7 @@ Each delegation spawns a fresh `pi -p <task>` in the parent session's working di
 
 - Node.js ≥ 20
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`npm i -g @earendil-works/pi-coding-agent`) on `PATH` (or pass `piPath`)
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x** (`@deepseek-ai/cordis` 4.2, `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` 0.3.x) with a profile exposing `sessions`, `sessionData`, `agents` (the standard frontend assembly)
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x** (`>= 0.3.0-rc.5`; `@deepseek-ai/cordis` 4.2.1, `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` 0.3.0-rc.5) with a profile exposing `sessions`, `sessionData`, `agents` (the standard frontend assembly)
 - Peer deps: `@deepseek-ai/cordis`, `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-scope`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-session-data`
 
 ## Install
@@ -129,7 +129,7 @@ The package ships a `dsh.bundle` manifest (`cordis.patch.yml` at its root) and a
 prebuilt `dist/`, so an install needs no profile edit and no local build:
 
 ```bash
-dsh plugin --profile <name> add dsh-pi-agent@0.3.6
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.7
 # or directly from GitHub:
 dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
 ```
@@ -160,7 +160,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 A self-built tarball installs the same way:
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.6.tgz"
+   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.7.tgz"
 ```
 
 ### Mounting on DSH 0.3.x

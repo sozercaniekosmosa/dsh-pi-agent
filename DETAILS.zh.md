@@ -1,12 +1,12 @@
 # dsh-pi-agent
 
-**版本：0.3.6**
+**版本：0.3.7**
 
 [简体](README.md) | **中文** | [English](DETAILS.en.md)
 
 > **这是一个移植版。** 原插件由 [@Micheleww](https://github.com/Micheleww)
 > 开发（[Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)），面向 DSH
-> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.3.x**（已在 0.3.0-rc.2 与 0.3.0-rc.5 上验证）的版本，带模式感知（mode-aware）
+> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.3.x**（已在 0.3.0-rc.5 上验证）的版本，带模式感知（mode-aware）
 > 预设路由、Windows 启动修复、启动时无竞态的预设注册、可靠的 inbox 与持久化连接，并提交了 `dist/`，使 `git`
 > 安装开箱即用。完整差异摘要见 [CHANGES.md](CHANGES.md)。
 
@@ -106,7 +106,7 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 
 - Node.js ≥ 20
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`npm i -g @earendil-works/pi-coding-agent`）在 `PATH` 上（或传入 `piPath`）
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x**（`@deepseek-ai/cordis` 4.2，`dsh-agent`、`dsh-llm`、`dsh-session`、`dsh-session-data`、`dsh-scope`、`dsh-subagent`、`dsh-session-persistence` 0.3.x），profile 需暴露 `sessions`、`sessionData`、`agents`（标准前端装配）
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x**（`>= 0.3.0-rc.5`；`@deepseek-ai/cordis` 4.2.1，`dsh-agent`、`dsh-llm`、`dsh-session`、`dsh-session-data`、`dsh-scope`、`dsh-subagent`、`dsh-session-persistence` 0.3.0-rc.5），profile 需暴露 `sessions`、`sessionData`、`agents`（标准前端装配）
 - peer 依赖：`@deepseek-ai/cordis`、`@deepseek-ai/dsh-agent`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-session-data`
 
 ## 安装
@@ -121,7 +121,7 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 `dist/`，因此安装无需修改 profile，也无需本地构建：
 
 ```bash
-dsh plugin --profile <name> add dsh-pi-agent@0.3.6
+   dsh plugin --profile <name> add dsh-pi-agent@0.3.7
 # 或直接从 GitHub 安装：
 dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
 ```
@@ -150,7 +150,7 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 自己打包的 tarball 安装方式相同：
 
 ```bash
-dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.6.tgz"
+   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.7.tgz"
 ```
 
 ### 在 DSH 0.3.x 上挂载
