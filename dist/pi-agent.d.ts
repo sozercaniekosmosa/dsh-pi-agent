@@ -7,7 +7,7 @@
  * the live agent events the frontend renders (`agent/status`,
  * `agent/assistant-stream`, `agent/inbox/*`).
  *
- * DSH 0.2.x contract notes:
+ * DSH 0.4 Agent contract notes:
  *  - an assistant settlement embeds its exact provider stream
  *    (`AssistantStreamRecord[]`); incremental output is published live through
  *    `agent/assistant-stream` frames instead of durable `assistant/chunk`
@@ -35,7 +35,7 @@ export interface PiAgentOptions {
 /**
  * Driver-owned inbox for the Pi loop.
  *
- * DSH 0.2.x has no reusable Inbox implementation in `dsh-agent` — the durable
+ * `dsh-agent` exposes no reusable Inbox implementation — the durable
  * one lives in `dsh-agent-loop` and is not exported. This is the same protocol
  * the default loop speaks: every mutation is a durable
  * `agent/inbox/spliced` event (so the `inbox` session projection and the
@@ -84,8 +84,9 @@ export declare class PiAgent implements Agent {
     private readonly disposeScope;
     private readonly unwatch;
     private _status;
-    private pendingIdle;
     private driver;
+    private maintenance;
+    private maintenanceAbort;
     private turn;
     private step;
     private stepOpen;
@@ -101,6 +102,8 @@ export declare class PiAgent implements Agent {
     private attemptCounter;
     private streamRevision;
     private attempt;
+    private disposed;
+    private wakeRequested;
     private skillCommands;
     private skillCommandsLoading;
     private readonly logger?;
@@ -122,6 +125,12 @@ export declare class PiAgent implements Agent {
     private loadSkillCommands;
     private fetchSkillCommands;
     inject(message: UserMessage): void;
+    /**
+     * DSH 0.4: wake the driver for input already placed in the inbox without
+     * inserting a new message. A wake can open a turn for queued next-turn input
+     * or, as the native loop does, for injected next-step context waiting alone.
+     */
+    wake(): void;
     cancel(cause: AgentCancelCause, options?: CancelOptions): void;
     whenIdle(): Promise<void>;
     runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;

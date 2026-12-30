@@ -134,3 +134,78 @@ test('Pi agent never injects a system/message into a log that already has a surf
   assert.equal(events.slice(3).some((event) => event.type === 'system/message'), false)
   agent.dispose()
 })
+
+test('wake starts pending input that was queued without a wakeup', async () => {
+  const events = []
+  const session = {
+    id: 'session-sleeping',
+    header: { id: 'session-sleeping', version: 4, createdAt: 1, cwd: 'D:/' },
+    get seq() { return events.length },
+    append(type, data, options = {}) {
+      const event = { type, seq: events.length, time: 3000 + events.length, data, ...options }
+      events.push(event)
+      return event
+    },
+    snapshotEvents(from = 0, to = events.length) { return events.slice(from, to) },
+    events,
+  }
+  const agent = new PiAgent({
+    ctx: new Context(),
+    session,
+    rpc: settlingRpc(),
+    agentOptions: {},
+    cwd: 'D:/',
+  })
+
+  agent.send(
+    createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' } }),
+    'next-turn',
+    false,
+  )
+  assert.equal(
+    events.some((event) => event.type === 'turn/start'),
+    false,
+    'queueing without wakeup must not start a turn',
+  )
+
+  agent.wake()
+  await agent.whenIdle()
+
+  assert.equal(events.find((event) => event.type === 'turn/start')?.data.turn, 1)
+  assert.equal(events.find((event) => event.type === 'user/message')?.data.content[0].text, 'queued')
+  assert.equal(events.at(-1)?.type, 'turn/end')
+  agent.dispose()
+})
+
+test('wake consumes context injected into the next-step queue while idle', async () => {
+  const events = []
+  const session = {
+    id: 'session-injected',
+    header: { id: 'session-injected', version: 4, createdAt: 1, cwd: 'D:/' },
+    get seq() { return events.length },
+    append(type, data, options = {}) {
+      const event = { type, seq: events.length, time: 4000 + events.length, data, ...options }
+      events.push(event)
+      return event
+    },
+    snapshotEvents(from = 0, to = events.length) { return events.slice(from, to) },
+    events,
+  }
+  const agent = new PiAgent({
+    ctx: new Context(),
+    session,
+    rpc: settlingRpc(),
+    agentOptions: {},
+    cwd: 'D:/',
+  })
+
+  agent.inject(createUserMessage({ content: [{ type: 'text', text: 'injected context' }], source: { kind: 'user' } }))
+  assert.equal(events.some((event) => event.type === 'turn/start'), false)
+  agent.wake()
+  await agent.whenIdle()
+
+  assert.equal(events.find((event) => event.type === 'turn/start')?.data.turn, 1)
+  assert.equal(events.find((event) => event.type === 'user/message')?.data.content[0].text, 'injected context')
+  assert.equal(events.at(-1)?.type, 'turn/end')
+  agent.dispose()
+})

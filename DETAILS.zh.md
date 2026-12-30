@@ -1,12 +1,12 @@
 # dsh-pi-agent
 
-**版本：0.3.7**
+**版本：0.4.0**
 
 [简体](README.md) | **中文** | [English](DETAILS.en.md)
 
 > **这是一个移植版。** 原插件由 [@Micheleww](https://github.com/Micheleww)
 > 开发（[Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)），面向 DSH
-> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.3.x**（已在 0.3.0-rc.5 上验证）的版本，带模式感知（mode-aware）
+> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.4.x**（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证）的版本，带模式感知（mode-aware）
 > 预设路由、Windows 启动修复、启动时无竞态的预设注册、可靠的 inbox 与持久化连接，并提交了 `dist/`，使 `git`
 > 安装开箱即用。完整差异摘要见 [CHANGES.md](CHANGES.md)。
 
@@ -89,6 +89,7 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
         providerName: pi
         piPath: 'pi'                  # 默认从 PATH 查找
         model: 'provider/model'      # 省略则用 pi 自己配置的默认模型
+        # excludeTools: ['bash', 'mcp__*']  # 可选的 pi -p 排除清单
         timeoutMs: 600000
 
     - id: tool-subagent
@@ -104,26 +105,29 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 
 ## 依赖
 
-- Node.js ≥ 20
+- Node.js `^24.22.3 || >=26.13.1`（DSH 0.4 的引擎要求）
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`npm i -g @earendil-works/pi-coding-agent`）在 `PATH` 上（或传入 `piPath`）
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x**（`>= 0.3.0-rc.5`；`@deepseek-ai/cordis` 4.2.1，`dsh-agent`、`dsh-llm`、`dsh-session`、`dsh-session-data`、`dsh-scope`、`dsh-subagent`、`dsh-session-persistence` 0.3.0-rc.5），profile 需暴露 `sessions`、`sessionData`、`agents`（标准前端装配）
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.4.x**（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证；`@deepseek-ai/cordis` 4.3.0 / 4.3.1-alpha.1，`@deepseek-ai/schemastery` 3.21.0 / 3.21.1-alpha.1，`dsh-agent`、`dsh-llm`、`dsh-session`、`dsh-session-data`、`dsh-scope`、`dsh-subagent`、`dsh-session-persistence` 与对应 DSH 版本一致），profile 需暴露 `sessions`、`sessionData`、`agents`（标准前端装配）
 - peer 依赖：`@deepseek-ai/cordis`、`@deepseek-ai/dsh-agent`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-session-data`
 
 ## 安装
 
-`dsh-pi-agent` 0.3.x 面向 **DSH 0.3.x**（已在 0.3.0-rc.5 上验证；`@deepseek-ai/dsh-agent` /
-`dsh-llm` / `dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent`
-0.3.x）。0.2.x 系列面向 DSH 0.2.2-rc.3；0.1.x 系列面向 DSH 0.1.0-rc.7，无法在
-0.2.x/0.3.x 上加载（`sessionData` 持有持久化句柄，`AgentFactory` 新增了
-`createFromData`，且模式选择由 `agentPresets` 注册表驱动）。
+`dsh-pi-agent` 面向 **DSH 0.4.x**（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证；
+`@deepseek-ai/dsh-agent` / `dsh-llm` / `dsh-session` / `dsh-session-data` /
+`dsh-scope` / `dsh-subagent` 跟随对应的 DSH 版本）。当前工作树中的插件要求
+0.4.x：DSH 0.4 的工厂只有一个入口 `AgentFactory.start(ownerCtx, request)`，
+请求类型为 `create` / `data` / `resume`；`Agent` 新增了必需方法 `wake()`；
+模式调度器包装的就是原生循环的这个 `start` 方法。面向 DSH 0.3.x 的发行版停留在
+旧版插件，当时使用独立的 `createAgent` / `createFromData` / `resume`
+工厂方法。0.2.x 系列面向 DSH 0.2.2-rc.3；0.1.x 系列面向 DSH 0.1.0-rc.7。
 
 包内自带 `dsh.bundle` manifest（根目录的 `cordis.patch.yml`）和预构建的
 `dist/`，因此安装无需修改 profile，也无需本地构建：
 
 ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.7
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
 # 或直接从 GitHub 安装：
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#v0.4.0
 ```
 
 bundle patch 会插入模式感知的 `pi-agent` 行，并把 **Режим PI** 预设加入选择器。
@@ -142,7 +146,7 @@ bundle patch 会插入模式感知的 `pi-agent` 行，并把 **Режим PI** 
 只有在开发时才需要从源码构建：
 
 ```bash
-npm install                 # devDependencies 是 DSH 0.3.x 的类型包
+npm install                 # devDependencies 是 DSH 0.4.x 的类型包
 npm run build               # -> dist/（已提交，这一步只是刷新）
 npm pack                    # -> dsh-pi-agent-<version>.tgz
 ```
@@ -150,10 +154,10 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 自己打包的 tarball 安装方式相同：
 
 ```bash
-   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.7.tgz"
+   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.4.0.tgz"
 ```
 
-### 在 DSH 0.3.x 上挂载
+### 在 DSH 0.4.x 上挂载
 
 上面的 bundle patch 覆盖了默认的模式感知部署。手动挂载仍然受支持——
 `ctx.agents.setFactory` 只接受**一个**工厂，所以手动部署要么用模式感知行
@@ -167,9 +171,10 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
         piPath: 'pi'
         cwd: '/path/to/project'
         debug: true
+        # excludeTools: ['subagent', 'mcp__*']
         # presetId: 'pi'
         # presetName: 'Режим PI'
-        # presetOrder: 5
+        # presetOrder: 10
         # fallbackEngine: 'native'
 ```
 
@@ -243,14 +248,25 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 | `piPath` | `string` | `'pi'` | Pi 可执行文件；从 `PATH` 解析 |
 | `cwd` | `string` | `process.cwd()` | Pi 会话的回退工作目录（会话自身工作空间的 `cwd` 优先） |
 | `model` | `string` | — | Pi 模型路由（`provider/model`）；会话自身的模型选择优先 |
+| `excludeTools` | `string[]` | `[]` | 要从模型中隐藏的 Pi 工具名或模式：以 `--exclude-tools` 传给子进程 `pi`；为空 = 不传该参数 |
 | `debug` | `boolean` | `false` | 将协议诊断追加到 `<os tmpdir>/dsh-pi-agent.log` |
 | `modeAware` | `boolean` | `true` | 只把 `pi` 预设路由到 Pi；`false` = 每个会话都用 Pi |
 | `presetId` | `string` | `'pi'` | 加入 agent 预设列表的预设 id |
 | `presetName` | `string` | `'Режим PI'` | 模式选择器中显示的预设名称 |
 | `presetDescription` | `string` | 内置 | 选择器中显示的预设描述 |
-| `presetOrder` | `number` | `5` | 预设排序顺序 |
+| `presetOrder` | `number` | `10` | 预设排序顺序（排在内置 DSH 预设之后） |
 | `registerPreset` | `boolean` | `true` | 是否把预设加入选择器 |
 | `fallbackEngine` | `'native' \| 'pi'` | `'native'` | 未指定预设的会话所用引擎 |
+
+`excludeTools` 作用于每个子进程 `pi --mode rpc`——新建、恢复和会话中途交接时
+都会带上。这是 Pi 自带的参数（见 `pi --help`）：列出的工具不会在会话中注册，
+模型看不到也调用不了。既可以写具体名称（`subagent`），也可以写通配模式
+（`mcp__*`）。条目可以分开放进数组，也可以在一个字符串里用逗号分隔；首尾空白
+会去掉，空项和重复项会被丢弃。有哪些工具、哪些模式匹配，由 Pi 决定，而不是本
+插件。该设置不会自动作用于子代理：`dsh-pi-agent/subagent` 行有自己的
+`excludeTools` 键（另有通用的 `args`）。如果 `args` 里已经有
+`--exclude-tools` 或 `-xt`，只要 `excludeTools` 非空，两边会合并成一个
+参数（互不覆盖，重复项合并）；`excludeTools` 为空时 `args` 原样传递。
 
 ## 调试
 

@@ -24,8 +24,12 @@
       config:
         # Windows installs `pi` as a .cmd shim; the plugin spawns it via cmd.exe.
         piPath: 'pi'
+        # Optional deny-list forwarded to every `pi --mode rpc` child as
+        # `--exclude-tools`: tool names or glob patterns, e.g. ['subagent', 'mcp__*'].
+        # Empty/omitted = flag not passed (Pi's full tool set).
+        # excludeTools: ['subagent', 'mcp__*']
         # presetId: 'pi'
         # presetName: 'Режим PI'
-        # presetOrder: 5
+        # presetOrder: 10
         # registerPreset: true
         # fallbackEngine: 'native'

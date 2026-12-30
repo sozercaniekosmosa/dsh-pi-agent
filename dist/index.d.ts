@@ -43,6 +43,12 @@ export interface Config {
     cwd?: string;
     /** Pi model route (`provider/model`, e.g. `anthropic/claude-sonnet-4-5`). */
     model?: string;
+    /**
+     * Pi tool names or glob patterns (e.g. `['subagent', 'mcp__*']`) hidden from
+     * the model. Forwarded to every `pi --mode rpc` child as
+     * `--exclude-tools`; Pi decides which registered tools match. Default: none.
+     */
+    excludeTools?: string[];
     /** Protocol diagnostics; written to `<os tmpdir>/dsh-pi-agent.log`. */
     debug?: boolean;
     /** Route only the `pi` preset to Pi and keep the native loop for all other modes. Default true. */
@@ -53,7 +59,7 @@ export interface Config {
     presetName?: string;
     /** Preset description shown in the mode picker. */
     presetDescription?: string;
-    /** Preset sort order (default 5). */
+    /** Preset sort order (default 10, after the shipped presets). */
     presetOrder?: number;
     /** Register the preset in the picker (default true). */
     registerPreset?: boolean;

@@ -1,12 +1,12 @@
 # dsh-pi-agent
 
-**Версия: 0.3.7**
+**Версия: 0.4.0**
 
 [Кратко](README.md) | [中文](DETAILS.zh.md) | [English](DETAILS.en.md)
 
 > **Это порт.** Оригинальный плагин от [@Micheleww](https://github.com/Micheleww)
 > ([Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)) был рассчитан на DSH
-> 0.1.0-rc.7. Этот репозиторий — тот же плагин, портированный на **DSH 0.3.x** (проверено на 0.3.0-rc.5), с
+> 0.1.0-rc.7. Этот репозиторий — тот же плагин, портированный на **DSH 0.4.x** (проверено на 0.4.0-rc.2 и 0.4.1-alpha.1), с
 > маршрутизацией по пресетам (mode-aware), исправлением запуска в Windows и
 > регистрацией пресета без гонки при старте, надёжной привязкой
 > inbox/персистентности и закоммиченной `dist/`, чтобы установка из `git`
@@ -91,6 +91,7 @@ Pi — минималистичный harness: системный промпт ~
         providerName: pi
         piPath: 'pi'                  # по умолчанию поиск в PATH
         model: 'provider/model'      # опустите, чтобы использовать модель pi по умолчанию
+        # excludeTools: ['bash', 'mcp__*']  # необязательный список для pi -p
         timeoutMs: 600000
 
     - id: tool-subagent
@@ -106,29 +107,32 @@ Pi — минималистичный harness: системный промпт ~
 
 ## Требования
 
-- Node.js ≥ 20
+- Node.js `^24.22.3 || >=26.13.1` (требование DSH 0.4)
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`npm i -g @earendil-works/pi-coding-agent`) в `PATH` (или укажите `piPath`)
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x** (`>= 0.3.0-rc.5`; `@deepseek-ai/cordis` 4.2.1, `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` 0.3.0-rc.5) с профилем, предоставляющим `sessions`, `sessionData`, `agents` (стандартная сборка фронтенда)
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.4.x** (проверено на 0.4.0-rc.2 и 0.4.1-alpha.1; `@deepseek-ai/cordis` 4.3.0 / 4.3.1-alpha.1, `@deepseek-ai/schemastery` 3.21.0 / 3.21.1-alpha.1, пакеты `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` соответствующих версий DSH) с профилем, предоставляющим `sessions`, `sessionData`, `agents` (стандартная сборка фронтенда)
 - Peer-зависимости: `@deepseek-ai/cordis`, `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-scope`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-session-data`
 
 ## Установка
 
-`dsh-pi-agent` 0.3.x рассчитан на **DSH 0.3.x** (проверено на 0.3.0-rc.5; пакеты
-`@deepseek-ai/dsh-agent` /
-`dsh-llm` / `dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent`
-0.3.x). Линейка 0.2.x была рассчитана на DSH 0.2.2-rc.3; линейка 0.1.x — на DSH
-0.1.0-rc.7 и не загружается на 0.2.x/0.3.x (`sessionData` владеет дескрипторами
-персистентности, `AgentFactory` получил `createFromData`, а реестр `agentPresets`
-управляет выбором режима).
+`dsh-pi-agent` рассчитан на **DSH 0.4.x** (проверено на 0.4.0-rc.2 и
+0.4.1-alpha.1; пакеты `@deepseek-ai/dsh-agent` / `dsh-llm` / `dsh-session` /
+`dsh-session-data` / `dsh-scope` / `dsh-subagent` соответствующих версий DSH).
+Для плагина из этой рабочей копии нужна ветка 0.4.x: в DSH 0.4 фабрика агента
+реализует единый `AgentFactory.start(ownerCtx, request)` с видом запроса
+`create` / `data` / `resume`, а `Agent` требует метод `wake()`. Диспетчер
+режимов патчит именно `start` нативного цикла. Выпуск для DSH 0.3.x остаётся
+на предыдущей версии плагина; там использовались отдельные методы
+`createAgent` / `createFromData` / `resume`. Линейка 0.2.x была рассчитана на
+DSH 0.2.2-rc.3; линейка 0.1.x — на DSH 0.1.0-rc.7.
 
 Пакет поставляет манифест `dsh.bundle` (`cordis.patch.yml` в корне) и
 предсобранную `dist/`, поэтому для установки не нужно ни править профиль, ни
 собирать локально:
 
 ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.3.7
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
 # или напрямую из GitHub:
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#v0.4.0
 ```
 
 Патч бандла вставляет mode-aware строку `pi-agent` и добавляет пресет **Режим PI**
@@ -150,7 +154,7 @@ dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#d8292d9
 Сборка из исходников нужна только для разработки:
 
 ```bash
-npm install                 # devDependencies — это пакеты типов DSH 0.3.x
+npm install                 # devDependencies — это пакеты типов DSH 0.4.x
 npm run build               # -> dist/ (закоммичена, это обновление)
 npm pack                    # -> dsh-pi-agent-<version>.tgz
 ```
@@ -158,10 +162,10 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 Самостоятельно собранный tarball устанавливается так же:
 
 ```bash
-   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.3.7.tgz"
+   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.4.0.tgz"
 ```
 
-### Ручное монтирование на DSH 0.3.x
+### Ручное монтирование на DSH 0.4.x
 
 Патч бандла выше покрывает развёртывание mode-aware по умолчанию. Ручное
 монтирование тоже поддерживается — `ctx.agents.setFactory` принимает ровно
@@ -176,9 +180,10 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
         piPath: 'pi'
         cwd: '/path/to/project'
         debug: true
+        # excludeTools: ['subagent', 'mcp__*']
         # presetId: 'pi'
         # presetName: 'Режим PI'
-        # presetOrder: 5
+        # presetOrder: 10
         # fallbackEngine: 'native'
 ```
 
@@ -257,14 +262,29 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 | `piPath` | `string` | `'pi'` | Исполняемый файл Pi; ищется в `PATH` |
 | `cwd` | `string` | `process.cwd()` | Запасной рабочий каталог для сессий Pi (собственный `cwd` рабочего пространства сессии важнее) |
 | `model` | `string` | — | Маршрут модели Pi (`provider/model`); выбор модели самой сессией важнее |
+| `excludeTools` | `string[]` | `[]` | Имена или шаблоны инструментов Pi, скрываемых от модели: передаются дочернему `pi` как `--exclude-tools`; пусто = флаг не передаётся |
 | `debug` | `boolean` | `false` | Дописывать протокольную диагностику в `<os tmpdir>/dsh-pi-agent.log` |
 | `modeAware` | `boolean` | `true` | Направлять в Pi только пресет `pi`; `false` = Pi для каждой сессии |
 | `presetId` | `string` | `'pi'` | Id пресета, добавляемого в реестр пресетов агента |
 | `presetName` | `string` | `'Режим PI'` | Отображаемое имя пресета в выборе режима |
 | `presetDescription` | `string` | встроенное | Описание пресета, показываемое в выборе |
-| `presetOrder` | `number` | `5` | Порядок сортировки пресета |
+| `presetOrder` | `number` | `10` | Порядок сортировки пресета (после встроенных пресетов DSH) |
 | `registerPreset` | `boolean` | `true` | Добавлять пресет в список выбора |
 | `fallbackEngine` | `'native' \| 'pi'` | `'native'` | Движок для сессий без указанного пресета |
+
+`excludeTools` применяется к каждому дочернему `pi --mode rpc` — при создании,
+возобновлении и передаче сессии на лету. Это штатный флаг Pi (`pi --help`):
+перечисленные инструменты не регистрируются в сессии, поэтому модель их не
+видит и вызвать их нельзя. Можно указывать отдельные имена (`subagent`) и
+шаблоны (`mcp__*`). Элементы можно перечислять как массивом, так и через
+запятую внутри строки; пробелы по краям обрезаются, пустые и повторяющиеся
+записи отбрасываются. Какие именно инструменты существуют и какие шаблоны
+сработали, решает сам Pi, а не плагин. На субагентов настройка не
+распространяется автоматически: у строки `dsh-pi-agent/subagent` свой ключ
+`excludeTools` (плюс универсальный `args`). Если в `args` уже есть
+`--exclude-tools` или `-xt`, при непустом `excludeTools` списки объединяются
+в один флаг (ничего не перекрывается), дубликаты схлопываются. Пустой
+`excludeTools` оставляет `args` без изменений.
 
 ## Отладка
 

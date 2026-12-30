@@ -33,6 +33,7 @@
 import { spawn } from 'node:child_process'
 import type { Context } from '@deepseek-ai/cordis'
 import { piSpawnSpec } from './spawn-pi.ts'
+import { excludeToolsArgs, extractRawExcludeTools, normalizeExcludeTools } from './tool-list.ts'
 import z from '@deepseek-ai/schemastery'
 import { type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -60,6 +61,13 @@ export interface Config {
   cwd?: string
   /** Extra arguments passed to every pi invocation (e.g. `['--no-context-files']`). */
   args?: string[]
+  /**
+   * Tool names or glob patterns excluded from each `pi -p` run
+   * (`--exclude-tools`). Additive: when set, it is merged with any
+   * `--exclude-tools` / `-xt` flags already present in `args` (and those raw
+   * flags are replaced by one canonical flag). Default: none.
+   */
+  excludeTools?: string[]
   /** Maximum wall-clock time for one run in ms (default 600000 = 10 minutes). */
   timeoutMs?: number
 }
@@ -70,6 +78,7 @@ export const Config = z.object({
   model: z.string(),
   cwd: z.string(),
   args: z.array(z.string()),
+  excludeTools: z.array(z.string()),
   timeoutMs: z.number(),
 }) as unknown as z<Config>
 
@@ -92,11 +101,53 @@ function resolveCwd(configured: string | undefined, request: ResolvedSubagentSta
   return parentCwd
 }
 
+/**
+ * Build the argv for one `pi -p <task>` delegation. Exported for tests.
+ *
+ * `excludeTools` is additive. When it is empty the raw `args` are passed
+ * through byte-for-byte (legacy behavior, including a hand-written
+ * `--exclude-tools`). When it is non-empty, raw `--exclude-tools` / `-xt`
+ * pairs are removed from `args` and their values are merged with the typed
+ * list into one trailing `--exclude-tools` flag, so the two sources can never
+ * silently shadow each other. `--` terminates option scanning: the merged
+ * flag is placed before it.
+ */
+export function buildSubagentArgs(
+  config: Pick<Config, 'args' | 'excludeTools' | 'model'>,
+  task: string,
+): string[] {
+  const raw = config.args ?? []
+  const typed = normalizeExcludeTools(config.excludeTools)
+  let passed = [...raw]
+  let excluded: string[] = []
+  let terminator = -1
+  if (typed.length > 0) {
+    const scan = extractRawExcludeTools(raw)
+    if (scan.dangling) {
+      throw new Error('subagent-pi: args ends with --exclude-tools/-xt without a value')
+    }
+    passed = scan.args
+    terminator = scan.terminator
+    // Raw flags come first in the original argv, so keep that order, then the
+    // typed option; duplicates collapse in normalizeExcludeTools.
+    excluded = normalizeExcludeTools([...scan.values, ...typed])
+  }
+  const extra: string[] = [...excludeToolsArgs(excluded)]
+  if (config.model !== undefined && config.model !== '') {
+    extra.push('--model', config.model)
+  }
+  // Options must precede a raw `--` terminator, otherwise Pi treats them as
+  // message text. Without one, they simply go after the raw arguments. With
+  // an empty typed list the legacy argv is kept exactly as it was.
+  if (terminator === -1) passed.push(...extra)
+  else passed.splice(terminator, 0, ...extra)
+  return ['-p', ...passed, task]
+}
+
 class PiSubagentProvider implements SubagentProvider {
   readonly capabilities: SubagentCapabilities = {
     agentOptions: false,
     agentPreset: false,
-    outputSchema: false,
     depthLimit: false,
   }
   // The child is a fresh pi process: no parent conversation crosses the boundary.
@@ -119,11 +170,7 @@ class PiSubagentProvider implements SubagentProvider {
     const cwd = resolveCwd(this.config.cwd, request)
     const id = SessionId(`pi-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`)
 
-    const args = ['-p', ...this.config.args ?? []]
-    if (this.config.model !== undefined && this.config.model !== '') {
-      args.push('--model', this.config.model)
-    }
-    args.push(task)
+    const args = buildSubagentArgs(this.config, task)
 
     // Provider-owned cancellation: dispose() and the request's abort signal
     // both funnel into one controller, so the run settles as 'aborted' either way.

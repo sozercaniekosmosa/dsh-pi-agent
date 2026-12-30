@@ -11,6 +11,21 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
 import { piSpawnSpec } from "./spawn-pi.js";
+import { excludeToolsArgs } from "./tool-list.js";
+/**
+ * Build the argument vector for one `pi --mode rpc` child. Exported so tests
+ * can check both the resume and the ephemeral branch without spawning Pi.
+ */
+export function buildPiRpcArgs(options) {
+    // A session file carries the pre-handoff history; without one the child
+    // runs ephemeral (current default behavior).
+    // RPC has no interactive trust prompt; approve the project so Pi loads
+    // its project-local skills (`.agents/skills`, `.pi/skills`) in headless mode.
+    const args = options.sessionFile !== undefined
+        ? ['--mode', 'rpc', '--approve', '--session', options.sessionFile]
+        : ['--mode', 'rpc', '--approve', '--no-session'];
+    return [...args, ...excludeToolsArgs(options.excludeTools)];
+}
 export class PiRpcClient {
     cwd;
     proc;
@@ -24,13 +39,7 @@ export class PiRpcClient {
         this.cwd = resolve(options.cwd);
         this.logger = options.logger;
         const piPath = options.piPath ?? 'pi';
-        // A session file carries the pre-handoff history; without one the child
-        // runs ephemeral (current default behavior).
-        // RPC has no interactive trust prompt; approve the project so Pi loads
-        // its project-local skills (`.agents/skills`, `.pi/skills`) in headless mode.
-        const args = options.sessionFile !== undefined
-            ? ['--mode', 'rpc', '--approve', '--session', options.sessionFile]
-            : ['--mode', 'rpc', '--approve', '--no-session'];
+        const args = buildPiRpcArgs({ sessionFile: options.sessionFile, excludeTools: options.excludeTools });
         const spec = piSpawnSpec(piPath, args);
         this.proc = spawn(spec.command, spec.args, {
             cwd: this.cwd,

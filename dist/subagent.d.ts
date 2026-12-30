@@ -45,8 +45,27 @@ export interface Config {
     cwd?: string;
     /** Extra arguments passed to every pi invocation (e.g. `['--no-context-files']`). */
     args?: string[];
+    /**
+     * Tool names or glob patterns excluded from each `pi -p` run
+     * (`--exclude-tools`). Additive: when set, it is merged with any
+     * `--exclude-tools` / `-xt` flags already present in `args` (and those raw
+     * flags are replaced by one canonical flag). Default: none.
+     */
+    excludeTools?: string[];
     /** Maximum wall-clock time for one run in ms (default 600000 = 10 minutes). */
     timeoutMs?: number;
 }
 export declare const Config: z<Config>;
+/**
+ * Build the argv for one `pi -p <task>` delegation. Exported for tests.
+ *
+ * `excludeTools` is additive. When it is empty the raw `args` are passed
+ * through byte-for-byte (legacy behavior, including a hand-written
+ * `--exclude-tools`). When it is non-empty, raw `--exclude-tools` / `-xt`
+ * pairs are removed from `args` and their values are merged with the typed
+ * list into one trailing `--exclude-tools` flag, so the two sources can never
+ * silently shadow each other. `--` terminates option scanning: the merged
+ * flag is placed before it.
+ */
+export declare function buildSubagentArgs(config: Pick<Config, 'args' | 'excludeTools' | 'model'>, task: string): string[];
 export declare function apply(ctx: Context, config: Config): void;

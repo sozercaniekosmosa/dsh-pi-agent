@@ -7,7 +7,7 @@
  * the live agent events the frontend renders (`agent/status`,
  * `agent/assistant-stream`, `agent/inbox/*`).
  *
- * DSH 0.2.x contract notes:
+ * DSH 0.4 Agent contract notes:
  *  - an assistant settlement embeds its exact provider stream
  *    (`AssistantStreamRecord[]`); incremental output is published live through
  *    `agent/assistant-stream` frames instead of durable `assistant/chunk`
@@ -77,7 +77,7 @@ interface InboxLocation {
 /**
  * Driver-owned inbox for the Pi loop.
  *
- * DSH 0.2.x has no reusable Inbox implementation in `dsh-agent` — the durable
+ * `dsh-agent` exposes no reusable Inbox implementation — the durable
  * one lives in `dsh-agent-loop` and is not exported. This is the same protocol
  * the default loop speaks: every mutation is a durable
  * `agent/inbox/spliced` event (so the `inbox` session projection and the
@@ -414,8 +414,9 @@ export class PiAgent implements Agent {
   private readonly unwatch: () => void
 
   private _status: AgentStatus = 'idle'
-  private pendingIdle: (() => void)[] = []
   private driver: Promise<void> | null = null
+  private maintenance: Promise<unknown> | null = null
+  private maintenanceAbort: AbortController | null = null
   private turn = 0
   private step = 0
   private stepOpen = false
@@ -431,6 +432,8 @@ export class PiAgent implements Agent {
   private attemptCounter = 0
   private streamRevision = 0
   private attempt: PiStreamAttempt | null = null
+  private disposed = false
+  private wakeRequested = false
   private skillCommands: ReadonlySet<string> | null = null
   private skillCommandsLoading: Promise<ReadonlySet<string> | undefined> | undefined
   private readonly logger?: (line: string) => void
@@ -443,7 +446,7 @@ export class PiAgent implements Agent {
     this.options = options.agentOptions
     this.session = options.session
     this.turn = lastRecordedTurn(options.session)
-    // DSH 0.2.x contract: each Agent owns a scope keyed by ITSELF, and its ctx
+    // Agent contract: each Agent owns a scope keyed by ITSELF, and its ctx
     // shadows the inherited dependency API with agent-local registrations.
     this.scope = createScope(options.ctx, this)
     this.ctx = this.scope.ctx
@@ -479,7 +482,7 @@ export class PiAgent implements Agent {
 
   send(message: UserMessage, target: InboxTarget, wakeup: boolean): void {
     this.inbox.append(target, message)
-    if (wakeup) void this.drive()
+    if (wakeup) this.drive(target === 'next-step')
   }
 
   followup(message: UserMessage): void {
@@ -494,7 +497,7 @@ export class PiAgent implements Agent {
     if (this.rpc.running && this._status === 'running') {
       void this.steerPi(message)
     } else {
-      void this.drive()
+      this.drive(true)
     }
   }
 
@@ -560,41 +563,110 @@ export class PiAgent implements Agent {
     this.inbox.append('next-step', message)
   }
 
+  /**
+   * DSH 0.4: wake the driver for input already placed in the inbox without
+   * inserting a new message. A wake can open a turn for queued next-turn input
+   * or, as the native loop does, for injected next-step context waiting alone.
+   */
+  wake(): void {
+    if (this.inbox.nextTurn.length > 0 || this.inbox.nextStep.length > 0) this.drive(true)
+  }
+
   cancel(cause: AgentCancelCause, options?: CancelOptions): void {
-    if (!options?.keepInbox) this.inbox.clear()
-    this.aborted = true
-    // Pi has one process-wide abort; the DSH cause is not carried across the
-    // process boundary (the turn/end event records it instead).
-    void this.rpc.abort().catch(() => undefined)
-    void cause
+    if (!options?.keepInbox) {
+      this.inbox.clear()
+      this.wakeRequested = false
+    }
+    if (this.driver !== null) {
+      this.aborted = true
+      // Pi has one process-wide abort; the DSH cause is not carried across the
+      // process boundary (the turn/end event records it instead).
+      void this.rpc.abort().catch(() => undefined)
+    }
+    this.maintenanceAbort?.abort(cause)
   }
 
   whenIdle(): Promise<void> {
-    if (this.driver === null) return Promise.resolve()
-    return this.driver.then(() => undefined)
+    return (async () => {
+      for (;;) {
+        const maintenance = this.maintenance
+        if (maintenance !== null) {
+          await maintenance.then(() => undefined, () => undefined)
+          continue
+        }
+        const current = this.driver
+        if (current === null) return
+        await current.then(() => undefined, () => undefined)
+      }
+    })()
   }
 
   runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.driver !== null || this.maintenance !== null) {
+      throw new Error(`agent "${String(this.id)}" already has active work`)
+    }
     const controller = new AbortController()
-    return task(controller.signal)
+    this.maintenanceAbort = controller
+    let settle!: (outcome: { value: T } | { failure: unknown }) => void
+    const result = new Promise<T>((resolve, reject) => {
+      settle = (outcome) => {
+        if ('failure' in outcome) reject(outcome.failure)
+        else resolve(outcome.value)
+      }
+    })
+    this.maintenance = result
+    void (async () => {
+      try {
+        settle({ value: await task(controller.signal) })
+      } catch (error: unknown) {
+        settle({ failure: error })
+      } finally {
+        if (this.maintenanceAbort === controller) this.maintenanceAbort = null
+        this.maintenance = null
+        if (!this.disposed && this.wakeRequested) {
+          this.wakeRequested = false
+          this.drive(true)
+        }
+      }
+    })()
+    return result
   }
 
   // ---- Driver ----
 
-  private drive(): void {
-    if (this.driver !== null) return
-    this.driver = this.runDriver().finally(() => {
+  private drive(allowNextStepOnly = false): void {
+    if (this.disposed) return
+    if (this.maintenance !== null) {
+      this.wakeRequested = true
+      return
+    }
+    if (this.driver !== null) {
+      // A wake/steer submitted behind an aborting turn (or an explicit wake
+      // while running) must survive until the driver reaches quiescence.
+      if (allowNextStepOnly || this.aborted) this.wakeRequested = true
+      return
+    }
+    this.driver = this.runDriver(allowNextStepOnly).finally(() => {
       this.driver = null
-      this.setStatus('idle')
-      const waiters = this.pendingIdle.splice(0)
-      for (const resolve of waiters) resolve()
+      const restart = this.wakeRequested && !this.disposed
+        && (this.inbox.nextTurn.length > 0 || this.inbox.nextStep.length > 0)
+      this.wakeRequested = false
+      if (restart) {
+        this.drive(true)
+      } else {
+        this.setStatus('idle')
+      }
     })
     void this.driver
   }
 
-  private async runDriver(): Promise<void> {
+  private async runDriver(allowNextStepOnly: boolean): Promise<void> {
+    let mayOpenWithStepOnly = allowNextStepOnly
     while (!this.aborted) {
-      if (this.inbox.nextTurn.length === 0) break
+      const hasQueuedTurn = this.inbox.nextTurn.length > 0
+      const hasSteering = this.inbox.nextStep.length > 0
+      if (!hasQueuedTurn && !(mayOpenWithStepOnly && hasSteering)) break
+      mayOpenWithStepOnly = false
       this.turn += 1
       await this.runTurn()
     }
@@ -923,6 +995,9 @@ export class PiAgent implements Agent {
 
   /** Tear down: stop Pi and unwind the scoped context. */
   dispose(): void {
+    this.disposed = true
+    this.wakeRequested = false
+    this.maintenanceAbort?.abort({ kind: 'disposed' })
     this.unwatch()
     this.attempt?.abandon()
     this.attempt = null

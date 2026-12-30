@@ -1,5 +1,5 @@
 /**
- * Mode-aware loop selection for DSH 0.3.x.
+ * Mode-aware loop selection for DSH 0.4.x.
  *
  * DSH derives the "mode" picker from `agentPresets`, while the agent loop is a
  * Host-level factory registered through `ctx.agents.setFactory`. A preset
@@ -17,8 +17,7 @@
  * falls back to the legacy behavior (Pi drives every session).
  */
 import { type Context } from '@deepseek-ai/cordis';
-import type { AgentFactory, AgentHandle, CreateAgentFromDataOptions, CreateAgentOptions, ResumeAgentOptions } from '@deepseek-ai/dsh-agent';
-import type { SessionData } from '@deepseek-ai/dsh-session-data';
+import type { AgentFactory, AgentHandle, AgentStartRequest } from '@deepseek-ai/dsh-agent';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 /** Read one optional Host service without a package-level type dependency. */
 export declare function getService(ctx: Context, name: string): unknown;
@@ -38,15 +37,13 @@ interface ModeDispatcherOptions {
     readonly native: AgentFactory;
     readonly trace?: (line: string) => void;
 }
-/** Route create/resume calls to Pi or the native loop based on the session preset. */
+/** Route DSH 0.4 start requests to Pi or the native loop by session preset. */
 export declare class ModeAwareAgentFactory implements AgentFactory {
     private readonly options;
     private readonly records;
     private readonly switches;
     constructor(options: ModeDispatcherOptions);
-    createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>;
-    resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>;
-    createFromData(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>;
+    start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle>;
     /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
     private track;
     /**
@@ -62,7 +59,7 @@ export declare class ModeAwareAgentFactory implements AgentFactory {
     /** Compose the target preset on the replacement Agent, exactly like a fresh resume. */
     private switchSetup;
     /** The preset recorded on a new session's creation metadata. */
-    private presetForCreate;
+    private presetForMeta;
     private presetForData;
     /**
      * The latest preset recorded for a stored session: the header value followed
@@ -76,9 +73,9 @@ export declare class ModeAwareAgentFactory implements AgentFactory {
     private factoryFor;
 }
 /**
- * Patch the native loop's create/resume/createFromData entry points so every
- * call first consults the dispatcher. The native registration remains
- * untouched, which keeps the hot swap reversible and factory ownership intact.
+ * Patch the native loop factory's single 0.4 `start` entry point so every
+ * request first consults the dispatcher. The registration remains untouched,
+ * which keeps the hot swap reversible and native factory ownership intact.
  */
 export declare function installModeDispatcher(ctx: Context, options: {
     readonly piPresetId: string;

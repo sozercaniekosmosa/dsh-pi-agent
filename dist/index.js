@@ -55,6 +55,7 @@ export const Config = z.object({
     piPath: z.string(),
     cwd: z.string(),
     model: z.string(),
+    excludeTools: z.array(z.string()),
     debug: z.boolean(),
     modeAware: z.boolean(),
     presetId: z.string(),
@@ -82,7 +83,14 @@ export function apply(ctx, config) {
         const logger = (line) => {
             trace(`[pi] ${line}`);
         };
-        const factory = new PiAgentFactory({ piPath: config.piPath, cwd, model: config.model, logger, trace }, ctx);
+        const factory = new PiAgentFactory({
+            piPath: config.piPath,
+            cwd,
+            model: config.model,
+            excludeTools: config.excludeTools,
+            logger,
+            trace,
+        }, ctx);
         // Legacy form: one factory for every session. Kept for deployments that
         // disable the native agent-loop row and genuinely want Pi everywhere.
         if (config.modeAware === false) {
@@ -112,7 +120,9 @@ export function apply(ctx, config) {
                 name: config.presetName ?? 'Режим PI',
                 description: config.presetDescription
                     ?? 'Запускает сессию на движке Pi (pi --mode rpc). Другие режимы используют стандартный движок DSH.',
-                order: config.presetOrder ?? 5,
+                // Shipped DSH presets occupy orders 1-5 (cordis = 5); start after
+                // them so the PI entry sorts next to, not inside, the stock list.
+                order: config.presetOrder ?? 10,
                 trace,
             }).catch((error) => {
                 trace(`PI mode preset registration failed: ${String(error)}`);

@@ -16,28 +16,24 @@ function fakeAgent(id, options = {}) {
 
 function fakeFactory(kind, calls, options = {}) {
   return {
-    async createAgent(_ownerCtx, createOptions) {
-      calls.push({ kind, method: 'create', preset: createOptions.meta?.agentPreset })
-      return {
-        agent: fakeAgent(createOptions.sessionId, options),
-        dispose: async () => { calls.push({ kind, method: 'dispose' }) },
-      }
-    },
-    async resume(_ownerCtx, resumeOptions) {
+    async start(_ownerCtx, request) {
+      const method = request.kind === 'create' ? 'create'
+        : request.kind === 'resume' ? 'resume'
+          : request.kind === 'data' ? 'createFromData' : undefined
+      assert.ok(method, `unexpected start request kind: ${String(request.kind)}`)
+      const id = request.kind === 'data' ? request.data.header.id : request.sessionId
       calls.push({
-        kind, method: 'resume', sessionId: resumeOptions.resumeSessionId,
-        ...(resumeOptions.agentOptions === undefined ? {} : { agentOptions: resumeOptions.agentOptions }),
+        kind, method,
+        ...(request.kind === 'create'
+          ? { preset: request.meta?.agentPreset }
+          : { sessionId: id }),
+        ...(request.kind === 'resume' && request.agentOptions !== undefined
+          ? { agentOptions: request.agentOptions }
+          : {}),
       })
-      const agent = fakeAgent(resumeOptions.resumeSessionId, options)
-      if (resumeOptions.setup) await resumeOptions.setup(new Context(), agent)
+      const agent = fakeAgent(id, options)
+      if (request.setup) await request.setup(new Context(), agent)
       return { agent, dispose: async () => { calls.push({ kind, method: 'dispose' }) } }
-    },
-    async createFromData(_ownerCtx, data, fromDataOptions) {
-      calls.push({ kind, method: 'createFromData', sessionId: data.header.id })
-      return {
-        agent: fakeAgent(data.header.id, options),
-        dispose: async () => { calls.push({ kind, method: 'dispose' }) },
-      }
     },
   }
 }
@@ -88,7 +84,8 @@ test('live preset change swaps Pi session to native loop and back', async () => 
     native,
   })
   const ownerCtx = new Context()
-  const handle = await dispatcher.createAgent(ownerCtx, {
+  const handle = await dispatcher.start(ownerCtx, {
+    kind: 'create',
     sessionId: 'session-1',
     meta: { agentPreset: 'pi' },
   })
@@ -122,7 +119,8 @@ test('same-engine preset change and unknown/disposed sessions do not swap loops'
     pi: fakeFactory('pi', calls),
     native: fakeFactory('native', calls),
   })
-  const handle = await dispatcher.createAgent(new Context(), {
+  const handle = await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-same',
     meta: { agentPreset: 'standard' },
   })
@@ -151,7 +149,8 @@ test('rapid preset flips are serialized and end on the last engine', async () =>
     pi: fakeFactory('pi', calls),
     native: fakeFactory('native', calls),
   })
-  await dispatcher.createAgent(new Context(), {
+  await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-flip',
     meta: { agentPreset: 'pi' },
   })
@@ -174,10 +173,11 @@ test('installer wires the global agent-preset/selected event to the live switch'
   const listeners = new Map()
   const effects = []
   const nativeTarget = fakeFactory('native', calls)
-  const originalCreate = nativeTarget.createAgent
+  const nativeLoop = { factory: nativeTarget }
+  const originalStart = nativeTarget.start
   const ctx = {
     get(name) {
-      if (name === 'agentLoop') return nativeTarget
+      if (name === 'agentLoop') return nativeLoop
       if (name === 'agentPresets') return hostWithPresets(mounted).get(name)
       return undefined
     },
@@ -197,7 +197,9 @@ test('installer wires the global agent-preset/selected event to the live switch'
   assert.equal(listeners.get('agent-preset/selected')?.opts?.global, true)
   const emit = (sessionId, presetId) => listeners.get('agent-preset/selected')?.listener(sessionId, presetId)
 
-  await nativeTarget.createAgent(new Context(), { sessionId: 'session-wired', meta: { agentPreset: 'pi' } })
+  await nativeTarget.start(new Context(), {
+    kind: 'create', sessionId: 'session-wired', meta: { agentPreset: 'pi' },
+  })
   emit('session-wired', 'ptc')
   await tick()
   emit('session-wired', 'pi')
@@ -214,7 +216,7 @@ test('installer wires the global agent-preset/selected event to the live switch'
   // Teardown restores the native factory and unsubscribes the listener.
   // Cordis effects return their cleanup callback; invoke it like the host does.
   for (const fn of effects) fn()()
-  assert.equal(nativeTarget.createAgent, originalCreate)
+  assert.equal(nativeTarget.start, originalStart)
   assert.equal(listeners.has('agent-preset/selected'), false)
 })
 
@@ -231,7 +233,8 @@ test('live switch waits for a running turn before disposing the old loop', async
     pi,
     native,
   })
-  await dispatcher.createAgent(new Context(), {
+  await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-running',
     meta: { agentPreset: 'pi' },
   })
@@ -267,10 +270,12 @@ test('resume routes by the latest durable preset in the log, not the header', as
     native: fakeFactory('native', calls),
   })
   const ownerCtx = new Context()
-  await dispatcher.resume(ownerCtx, { resumeSessionId: 'session-log-ptc' })
-  await dispatcher.resume(ownerCtx, { resumeSessionId: 'session-log-pi' })
+  await dispatcher.start(ownerCtx, { kind: 'resume', sessionId: 'session-log-ptc' })
+  await dispatcher.start(ownerCtx, { kind: 'resume', sessionId: 'session-log-pi' })
   // createFromData reads the same durable log: latest selection wins there too.
-  await dispatcher.createFromData(ownerCtx, logData('session-data-pi', 'standard', ['pi']), {})
+  await dispatcher.start(ownerCtx, {
+    kind: 'data', data: logData('session-data-pi', 'standard', ['pi']),
+  })
   assert.deepEqual(calls, [
     { kind: 'native', method: 'resume', sessionId: 'session-log-ptc' },
     { kind: 'pi', method: 'resume', sessionId: 'session-log-pi' },
@@ -290,7 +295,7 @@ test('resume falls back to the default preset when the session log cannot be ope
   })
   // defaultId is 'standard' (native); a broken log lookup must not crash resume
   // or silently land on the Pi engine.
-  await dispatcher.resume(new Context(), { resumeSessionId: 'session-broken-log' })
+  await dispatcher.start(new Context(), { kind: 'resume', sessionId: 'session-broken-log' })
   assert.deepEqual(calls, [
     { kind: 'native', method: 'resume', sessionId: 'session-broken-log' },
   ])
@@ -307,7 +312,8 @@ test('disposing a running session during a queued switch prevents resurrection',
     pi: fakeFactory('pi', calls, { status: 'running', whenIdle: () => gate.promise }),
     native: fakeFactory('native', calls),
   })
-  const handle = await dispatcher.createAgent(new Context(), {
+  const handle = await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-disposed-mid-switch',
     meta: { agentPreset: 'pi' },
   })
@@ -331,14 +337,16 @@ test('a failed target resume is traced once, does not double-dispose, and does n
   const traces = []
   let nativeResumeAttempts = 0
   const flakyNative = fakeFactory('native', calls)
-  const baseResume = flakyNative.resume
-  flakyNative.resume = async (ownerCtx, resumeOptions) => {
-    nativeResumeAttempts += 1
-    if (nativeResumeAttempts === 1) {
-      calls.push({ kind: 'native', method: 'resume', sessionId: resumeOptions.resumeSessionId })
-      throw new Error('native loop unavailable')
+  const baseNativeStart = flakyNative.start
+  flakyNative.start = async (ownerCtx, request) => {
+    if (request.kind === 'resume') {
+      nativeResumeAttempts += 1
+      if (nativeResumeAttempts === 1) {
+        calls.push({ kind: 'native', method: 'resume', sessionId: request.sessionId })
+        throw new Error('native loop unavailable')
+      }
     }
-    return baseResume(ownerCtx, resumeOptions)
+    return baseNativeStart(ownerCtx, request)
   }
   const dispatcher = new ModeAwareAgentFactory({
     host: hostWithPresets(mounted),
@@ -349,7 +357,9 @@ test('a failed target resume is traced once, does not double-dispose, and does n
     trace: (line) => traces.push(line),
   })
   const ownerCtx = new Context()
-  await dispatcher.createAgent(ownerCtx, { sessionId: 'session-fails', meta: { agentPreset: 'pi' } })
+  await dispatcher.start(ownerCtx, {
+    kind: 'create', sessionId: 'session-fails', meta: { agentPreset: 'pi' },
+  })
   dispatcher.handlePresetSelected('session-fails', 'ptc')
   await tick()
   assert.deepEqual(calls, [
@@ -362,7 +372,9 @@ test('a failed target resume is traced once, does not double-dispose, and does n
   // The failed switch left no live record: a late preset event is a no-op,
   // and a different session can still switch on the same dispatcher.
   dispatcher.handlePresetSelected('session-fails', 'pi')
-  await dispatcher.createAgent(ownerCtx, { sessionId: 'session-survives', meta: { agentPreset: 'pi' } })
+  await dispatcher.start(ownerCtx, {
+    kind: 'create', sessionId: 'session-survives', meta: { agentPreset: 'pi' },
+  })
   dispatcher.handlePresetSelected('session-survives', 'ptc')
   await tick()
   assert.deepEqual(calls.slice(3), [
@@ -382,7 +394,8 @@ test('live switch carries the current model selection into the replacement agent
     pi: fakeFactory('pi', calls, { modelOverride: () => ({ provider: 'live-provider', model: 'live-model' }) }),
     native: fakeFactory('native', calls),
   })
-  await dispatcher.createAgent(new Context(), {
+  await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-model',
     meta: { agentPreset: 'pi' },
     agentOptions: { cwd: 'D:/work', provider: 'stale', model: 'stale' },
@@ -404,7 +417,8 @@ test('live switch without a live model falls back to the original agentOptions',
     pi: fakeFactory('pi', calls, { modelOverride: () => undefined }),
     native: fakeFactory('native', calls),
   })
-  await dispatcher.createAgent(new Context(), {
+  await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-model-fallback',
     meta: { agentPreset: 'pi' },
     agentOptions: { cwd: 'D:/work', provider: 'created', model: 'created' },
@@ -420,9 +434,9 @@ test('a resume that races a live switch waits for it and reuses the replacement 
   const mounted = []
   const gate = Promise.withResolvers()
   const pi = fakeFactory('pi', calls)
-  const createPi = pi.createAgent
-  pi.createAgent = async (ownerCtx, options) => {
-    const handle = await createPi(ownerCtx, options)
+  const startPi = pi.start
+  pi.start = async (ownerCtx, request) => {
+    const handle = await startPi(ownerCtx, request)
     const dispose = handle.dispose
     handle.dispose = async () => {
       calls.push({ kind: 'pi', method: 'dispose-start' })
@@ -440,7 +454,8 @@ test('a resume that races a live switch waits for it and reuses the replacement 
     trace: () => {},
   })
   const ownerCtx = new Context()
-  await dispatcher.createAgent(ownerCtx, {
+  await dispatcher.start(ownerCtx, {
+    kind: 'create',
     sessionId: 'session-racing-resume',
     meta: { agentPreset: 'pi' },
   })
@@ -450,7 +465,7 @@ test('a resume that races a live switch waits for it and reuses the replacement 
   // DSH's background promotion can resume the session in the gap after the
   // old agent was removed. It must not race the switch to the single writer.
   let joined
-  const joining = dispatcher.resume(ownerCtx, { resumeSessionId: 'session-racing-resume' })
+  const joining = dispatcher.start(ownerCtx, { kind: 'resume', sessionId: 'session-racing-resume' })
     .then((handle) => { joined = handle })
   await tick()
   assert.equal(joined, undefined)
@@ -482,12 +497,12 @@ test('a dispose error reported after the old agent detached does not abort the s
   const traces = []
   const registry = new Map()
   const pi = fakeFactory('pi', calls)
-  const createPi = pi.createAgent
-  pi.createAgent = async (ownerCtx, options) => {
-    const handle = await createPi(ownerCtx, options)
-    handle.dispose = async (orig) => {
+  const startPi = pi.start
+  pi.start = async (ownerCtx, request) => {
+    const handle = await startPi(ownerCtx, request)
+    handle.dispose = async () => {
       calls.push({ kind: 'pi', method: 'dispose' })
-      registry.delete(options.sessionId)
+      registry.delete(request.sessionId)
       throw new Error('late teardown failure after detach')
     }
     return handle
@@ -508,7 +523,8 @@ test('a dispose error reported after the old agent detached does not abort the s
     trace: (line) => traces.push(line),
   })
   const ownerCtx = new Context()
-  const initial = await dispatcher.createAgent(ownerCtx, {
+  const initial = await dispatcher.start(ownerCtx, {
+    kind: 'create',
     sessionId: 'session-late-dispose-error',
     meta: { agentPreset: 'pi' },
   })
@@ -533,9 +549,9 @@ test('a dispose error leaves a still-registered old agent untouched and does not
   const traces = []
   const registry = new Map()
   const pi = fakeFactory('pi', calls)
-  const createPi = pi.createAgent
-  pi.createAgent = async (ownerCtx, options) => {
-    const handle = await createPi(ownerCtx, options)
+  const startPi = pi.start
+  pi.start = async (ownerCtx, request) => {
+    const handle = await startPi(ownerCtx, request)
     handle.dispose = async () => {
       calls.push({ kind: 'pi', method: 'dispose' })
       throw new Error('dispose refused while agent is still live')
@@ -557,7 +573,8 @@ test('a dispose error leaves a still-registered old agent untouched and does not
     native: fakeFactory('native', calls),
     trace: (line) => traces.push(line),
   })
-  const initial = await dispatcher.createAgent(new Context(), {
+  const initial = await dispatcher.start(new Context(), {
+    kind: 'create',
     sessionId: 'session-refused-dispose',
     meta: { agentPreset: 'pi' },
   })

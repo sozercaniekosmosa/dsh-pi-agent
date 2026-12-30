@@ -1,9 +1,90 @@
 # Changes relative to upstream (Micheleww/dsh-pi-agent)
 
-Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.3.0-rc.5**
-(`@deepseek-ai/cordis` 4.2.1, `dsh-agent`, `dsh-llm`, `dsh-session`,
-`dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence`
-0.3.0-rc.5) and keeps the earlier 0.2.x compatibility notes below.
+Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.4.x**
+(verified on 0.4.0-rc.2 and 0.4.1-alpha.1; `@deepseek-ai/cordis` 4.3.0 / 4.3.1-alpha.1,
+`@deepseek-ai/schemastery` 3.21.0 / 3.21.1-alpha.1) and keeps the earlier
+0.3.x, 0.2.x and 0.1.x compatibility notes below.
+
+## 0.4.0
+
+### DSH 0.4 compatibility
+
+- Ported the plugin from DSH 0.3's three-method `AgentFactory`
+  (`createAgent` / `createFromData` / `resume`) to 0.4's single
+  `start(ownerCtx, request)` entry point. `PiAgentFactory` now handles all three
+  request shapes: `create` (new empty Session), `data` (imported/forked or
+  otherwise caller-owned data, always announced as `startup` with `mode: 'create'`)
+  and `resume` (reopens the stored writer and restores it). It passes the
+  caller signal to SessionData, closes an acquired writer on cancellation or
+  setup failure, keeps one owner for the live writer, and tracks published Pi
+  handles so unloading the factory drains them. It removes the deleted
+  0.3-only `seed` / `inheritedEventCount` / `parentSource` fields from the
+  `create` path (0.4 imports that history through `createFromData` / `data`).
+- `ModeAwareAgentFactory` now routes `start` requests by `request.kind`, keeping
+  the durable preset lookup, serialized live switches, model carry-over and
+  resume-vs-switch race handling. `installModeDispatcher` patches the native
+  0.4 factory holder (`agentLoop.factory.start`) instead of the removed
+  `createAgent` / `createFromData` / `resume` methods, and restores the exact
+  original property descriptor on unload. Live engine switches resume through
+  `start({ kind: 'resume', sessionId })`.
+- `PiAgent` implements the new required `Agent.wake()` method and follows the
+  0.4 inbox/activity semantics around it: wake consumes queued next-turn input
+  or injected next-step context when idle; waking input submitted behind an
+  in-flight turn is held until that activity settles; `runMaintenance` owns the
+  idle phase, keeps public status `idle`, aborts on `cancel`, and releases
+  queued work only afterwards; `whenIdle` follows maintenance and replacement
+  drivers. Cancelling an idle Agent no longer arms the following turn.
+- Dropped the removed `outputSchema` field from the subagent capability
+  declaration; the provider still runs `pi -p` unchanged.
+- Updated all DSH devDependencies to `0.4.0-rc.2` and peer ranges to the 0.4
+  line. The peer ranges also accept the tested `0.4.1-alpha.1` prerelease
+  (cordis `4.3.1-alpha.1`, schemastery `3.21.1-alpha.1`). Node must satisfy
+  DSH 0.4's engine: `^24.22.3 || >=26.13.1`.
+- Tests: added `test/factory-start.test.mjs` (start request shapes, writer
+  ownership and cancellation, setup rollback, factory unload draining handles),
+  updated `test/mode-switch.test.mjs` to the 0.4 `start` contract and kept the
+  full live-switch coverage, added wake regressions (next-turn and next-step)
+  to `test/pi-agent-resume-turn.test.mjs`, and added
+  `test/pi-agent-lifecycle.test.mjs` for maintenance, wake-behind-maintenance,
+  `whenIdle` and idle cancellation. The 51-test suite passes on both
+  `0.4.0-rc.2` and `0.4.1-alpha.1`.
+- Also verified outside the unit suite by booting real DSH 0.4.0-rc.2 with this
+  plugin and a scripted Pi RPC child: `dsh headless` completed a Pi turn, and a
+  DSH runtime driver created a Pi session, resumed it for a second turn,
+  exercised `agents.createFromData`, switched Pi → native → Pi mid-session, and
+  stopped the Pi process on context disposal. No user session logs were edited.
+- README and DETAILS (all three languages) now state the DSH 0.4 / Node
+  requirements and the factory migration; DSH 0.3.x stays on the previous
+  plugin release.
+
+### `excludeTools`: hide Pi tools without touching Pi's own settings
+
+- New `excludeTools` option on the main plugin: an array of Pi tool names or
+  glob patterns (`['subagent', 'mcp__*']`). It is forwarded to every
+  `pi --mode rpc` child as Pi's own `--exclude-tools <comma-list>` flag — both
+  for fresh/handoff sessions (`--session`) and for the ephemeral branch — so
+  Pi registers only the remaining tools and the model never sees the excluded
+  ones. With the default empty list the argv is unchanged.
+- Normalisation lives in `src/tool-list.ts`: array items and comma-separated
+  strings both work, entries are trimmed, blank/non-string entries are dropped
+  and duplicates collapse (order preserved). Matching stays Pi's job.
+- The subagent provider (`dsh-pi-agent/subagent`) accepts the same
+  `excludeTools` key for `pi -p` delegations. It is additive with raw `args`:
+  when the typed list is non-empty, raw `--exclude-tools` / `-xt` pairs are
+  pulled out and merged with it into one canonical flag (raw values first,
+  then typed; duplicates collapse). Neither source can silently shadow the
+  other. A flag-looking value of another option (e.g. `--append-system-prompt
+  '--exclude-tools read'`) and anything after a raw `--` are left alone; the
+  merged flag and `--model` are placed before a raw `--` terminator. A
+  dangling raw flag with no value fails loud when the typed list is used.
+  With an empty `excludeTools`, raw `args` pass through byte-for-byte
+  (legacy behavior, including a hand-written exclude flag).
+- The default `presetOrder` is now `10` (sorting after the shipped DSH
+  presets, which use 1–5) instead of `5`; an explicit `presetOrder` still wins.
+- Docs (README ×3, DETAILS ×3, `cordis.patch.yml` example) and the new
+  `test/exclude-tools.test.mjs` (argv for both RPC branches, normalisation,
+  config schema, subagent argv, union with raw flags, option-value shielding
+  and `--` handling) cover the change.
 
 ## 0.3.7
 

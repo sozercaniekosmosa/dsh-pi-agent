@@ -56,7 +56,17 @@ export interface PiRpcClientOptions {
     signal?: AbortSignal;
     /** Log sink for protocol diagnostics. */
     logger?: (line: string) => void;
+    /** Pi tool names or glob patterns to hide from the model (`--exclude-tools`). */
+    excludeTools?: readonly string[];
 }
+/**
+ * Build the argument vector for one `pi --mode rpc` child. Exported so tests
+ * can check both the resume and the ephemeral branch without spawning Pi.
+ */
+export declare function buildPiRpcArgs(options: {
+    sessionFile?: string;
+    excludeTools?: readonly string[];
+}): string[];
 export declare class PiRpcClient {
     readonly cwd: string;
     private readonly proc;

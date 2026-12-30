@@ -7,7 +7,7 @@
  * the live agent events the frontend renders (`agent/status`,
  * `agent/assistant-stream`, `agent/inbox/*`).
  *
- * DSH 0.2.x contract notes:
+ * DSH 0.4 Agent contract notes:
  *  - an assistant settlement embeds its exact provider stream
  *    (`AssistantStreamRecord[]`); incremental output is published live through
  *    `agent/assistant-stream` frames instead of durable `assistant/chunk`
@@ -23,7 +23,7 @@ import { PiRpcClient } from "./rpc-client.js";
 /**
  * Driver-owned inbox for the Pi loop.
  *
- * DSH 0.2.x has no reusable Inbox implementation in `dsh-agent` — the durable
+ * `dsh-agent` exposes no reusable Inbox implementation — the durable
  * one lives in `dsh-agent-loop` and is not exported. This is the same protocol
  * the default loop speaks: every mutation is a durable
  * `agent/inbox/spliced` event (so the `inbox` session projection and the
@@ -323,8 +323,9 @@ export class PiAgent {
     disposeScope;
     unwatch;
     _status = 'idle';
-    pendingIdle = [];
     driver = null;
+    maintenance = null;
+    maintenanceAbort = null;
     turn = 0;
     step = 0;
     stepOpen = false;
@@ -340,6 +341,8 @@ export class PiAgent {
     attemptCounter = 0;
     streamRevision = 0;
     attempt = null;
+    disposed = false;
+    wakeRequested = false;
     skillCommands = null;
     skillCommandsLoading;
     logger;
@@ -351,7 +354,7 @@ export class PiAgent {
         this.options = options.agentOptions;
         this.session = options.session;
         this.turn = lastRecordedTurn(options.session);
-        // DSH 0.2.x contract: each Agent owns a scope keyed by ITSELF, and its ctx
+        // Agent contract: each Agent owns a scope keyed by ITSELF, and its ctx
         // shadows the inherited dependency API with agent-local registrations.
         this.scope = createScope(options.ctx, this);
         this.ctx = this.scope.ctx;
@@ -385,7 +388,7 @@ export class PiAgent {
     send(message, target, wakeup) {
         this.inbox.append(target, message);
         if (wakeup)
-            void this.drive();
+            this.drive(target === 'next-step');
     }
     followup(message) {
         this.inbox.append('next-turn', message);
@@ -399,7 +402,7 @@ export class PiAgent {
             void this.steerPi(message);
         }
         else {
-            void this.drive();
+            this.drive(true);
         }
     }
     /** Forward one live-run steering message, images included. */
@@ -471,41 +474,115 @@ export class PiAgent {
     inject(message) {
         this.inbox.append('next-step', message);
     }
+    /**
+     * DSH 0.4: wake the driver for input already placed in the inbox without
+     * inserting a new message. A wake can open a turn for queued next-turn input
+     * or, as the native loop does, for injected next-step context waiting alone.
+     */
+    wake() {
+        if (this.inbox.nextTurn.length > 0 || this.inbox.nextStep.length > 0)
+            this.drive(true);
+    }
     cancel(cause, options) {
-        if (!options?.keepInbox)
+        if (!options?.keepInbox) {
             this.inbox.clear();
-        this.aborted = true;
-        // Pi has one process-wide abort; the DSH cause is not carried across the
-        // process boundary (the turn/end event records it instead).
-        void this.rpc.abort().catch(() => undefined);
-        void cause;
+            this.wakeRequested = false;
+        }
+        if (this.driver !== null) {
+            this.aborted = true;
+            // Pi has one process-wide abort; the DSH cause is not carried across the
+            // process boundary (the turn/end event records it instead).
+            void this.rpc.abort().catch(() => undefined);
+        }
+        this.maintenanceAbort?.abort(cause);
     }
     whenIdle() {
-        if (this.driver === null)
-            return Promise.resolve();
-        return this.driver.then(() => undefined);
+        return (async () => {
+            for (;;) {
+                const maintenance = this.maintenance;
+                if (maintenance !== null) {
+                    await maintenance.then(() => undefined, () => undefined);
+                    continue;
+                }
+                const current = this.driver;
+                if (current === null)
+                    return;
+                await current.then(() => undefined, () => undefined);
+            }
+        })();
     }
     runMaintenance(task) {
+        if (this.driver !== null || this.maintenance !== null) {
+            throw new Error(`agent "${String(this.id)}" already has active work`);
+        }
         const controller = new AbortController();
-        return task(controller.signal);
+        this.maintenanceAbort = controller;
+        let settle;
+        const result = new Promise((resolve, reject) => {
+            settle = (outcome) => {
+                if ('failure' in outcome)
+                    reject(outcome.failure);
+                else
+                    resolve(outcome.value);
+            };
+        });
+        this.maintenance = result;
+        void (async () => {
+            try {
+                settle({ value: await task(controller.signal) });
+            }
+            catch (error) {
+                settle({ failure: error });
+            }
+            finally {
+                if (this.maintenanceAbort === controller)
+                    this.maintenanceAbort = null;
+                this.maintenance = null;
+                if (!this.disposed && this.wakeRequested) {
+                    this.wakeRequested = false;
+                    this.drive(true);
+                }
+            }
+        })();
+        return result;
     }
     // ---- Driver ----
-    drive() {
-        if (this.driver !== null)
+    drive(allowNextStepOnly = false) {
+        if (this.disposed)
             return;
-        this.driver = this.runDriver().finally(() => {
+        if (this.maintenance !== null) {
+            this.wakeRequested = true;
+            return;
+        }
+        if (this.driver !== null) {
+            // A wake/steer submitted behind an aborting turn (or an explicit wake
+            // while running) must survive until the driver reaches quiescence.
+            if (allowNextStepOnly || this.aborted)
+                this.wakeRequested = true;
+            return;
+        }
+        this.driver = this.runDriver(allowNextStepOnly).finally(() => {
             this.driver = null;
-            this.setStatus('idle');
-            const waiters = this.pendingIdle.splice(0);
-            for (const resolve of waiters)
-                resolve();
+            const restart = this.wakeRequested && !this.disposed
+                && (this.inbox.nextTurn.length > 0 || this.inbox.nextStep.length > 0);
+            this.wakeRequested = false;
+            if (restart) {
+                this.drive(true);
+            }
+            else {
+                this.setStatus('idle');
+            }
         });
         void this.driver;
     }
-    async runDriver() {
+    async runDriver(allowNextStepOnly) {
+        let mayOpenWithStepOnly = allowNextStepOnly;
         while (!this.aborted) {
-            if (this.inbox.nextTurn.length === 0)
+            const hasQueuedTurn = this.inbox.nextTurn.length > 0;
+            const hasSteering = this.inbox.nextStep.length > 0;
+            if (!hasQueuedTurn && !(mayOpenWithStepOnly && hasSteering))
                 break;
+            mayOpenWithStepOnly = false;
             this.turn += 1;
             await this.runTurn();
         }
@@ -806,6 +883,9 @@ export class PiAgent {
     }
     /** Tear down: stop Pi and unwind the scoped context. */
     dispose() {
+        this.disposed = true;
+        this.wakeRequested = false;
+        this.maintenanceAbort?.abort({ kind: 'disposed' });
         this.unwatch();
         this.attempt?.abandon();
         this.attempt = null;

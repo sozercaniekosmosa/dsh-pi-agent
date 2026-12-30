@@ -11,8 +11,7 @@
  * so DSH's frontend, hooks, and session log work unchanged.
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { AgentFactory, AgentHandle, CreateAgentFromDataOptions, CreateAgentOptions, ResumeAgentOptions } from '@deepseek-ai/dsh-agent';
-import type { SessionData } from '@deepseek-ai/dsh-session-data';
+import type { AgentFactory, AgentHandle, AgentStartRequest } from '@deepseek-ai/dsh-agent';
 export interface PiFactoryOptions {
     /** Absolute path to the Pi executable (defaults to `pi` on PATH). */
     piPath?: string;
@@ -20,18 +19,42 @@ export interface PiFactoryOptions {
     cwd: string;
     /** Pi model route (`provider/model`, e.g. `anthropic/claude-sonnet-4-5`). */
     model?: string;
+    /** Pi tool names or glob patterns excluded from every Pi child (`--exclude-tools`). */
+    excludeTools?: readonly string[];
     /** Diagnostics sink; omit to keep quiet. */
     logger?: (line: string) => void;
-    /** Lifecycle trace sink (apply/createAgent/resume); omit to keep quiet. */
+    /** Lifecycle trace sink (apply/start); omit to keep quiet. */
     trace?: (line: string) => void;
 }
 export declare class PiAgentFactory implements AgentFactory {
     private readonly options;
     private readonly registryCtx;
+    private readonly live;
+    private unloaded;
     constructor(options: PiFactoryOptions, registryCtx: Context);
-    createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>;
-    createFromData(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>;
-    resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>;
+    /**
+     * DSH 0.4's single AgentFactory entry point. The registry resolves a fresh
+     * Session, supplied data, or a stored Session into one of three request
+     * shapes; all three still produce the same Pi loop and publication order.
+     */
+    start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle>;
+    private startFresh;
+    /**
+     * `data` always describes new/imported/forked history in DSH 0.4: the
+     * registry announces it as `startup`, never `resume`. Taking the request
+     * takes ownership of its writer from this point on.
+     */
+    private startFromData;
+    private startResume;
+    /** Release a writer acquired for a request that lost its cancellation race. */
+    private closeAfterAbort;
+    /** Refuse new work once the owning plugin context has begun unloading. */
+    private assertActive;
+    /**
+     * Drain every live Pi handle when the factory's provider unloads. Handles
+     * are idempotent, so owner-initiated disposal racing this pass is safe.
+     */
+    private unload;
     /**
      * Resolve a reader for durable image attachments from the host's attachment
      * service. The service (`@deepseek-ai/dsh-attachment`) is optional host

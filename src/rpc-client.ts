@@ -12,6 +12,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { resolve } from 'node:path'
 import { piSpawnSpec } from './spawn-pi.ts'
+import { excludeToolsArgs } from './tool-list.ts'
 
 /** Minimal structural types mirroring Pi's RPC surface (kept local to avoid a hard dependency on pi packages). */
 
@@ -67,6 +68,26 @@ export interface PiRpcClientOptions {
   signal?: AbortSignal
   /** Log sink for protocol diagnostics. */
   logger?: (line: string) => void
+  /** Pi tool names or glob patterns to hide from the model (`--exclude-tools`). */
+  excludeTools?: readonly string[]
+}
+
+/**
+ * Build the argument vector for one `pi --mode rpc` child. Exported so tests
+ * can check both the resume and the ephemeral branch without spawning Pi.
+ */
+export function buildPiRpcArgs(options: {
+  sessionFile?: string
+  excludeTools?: readonly string[]
+}): string[] {
+  // A session file carries the pre-handoff history; without one the child
+  // runs ephemeral (current default behavior).
+  // RPC has no interactive trust prompt; approve the project so Pi loads
+  // its project-local skills (`.agents/skills`, `.pi/skills`) in headless mode.
+  const args = options.sessionFile !== undefined
+    ? ['--mode', 'rpc', '--approve', '--session', options.sessionFile]
+    : ['--mode', 'rpc', '--approve', '--no-session']
+  return [...args, ...excludeToolsArgs(options.excludeTools)]
 }
 
 export class PiRpcClient {
@@ -83,13 +104,7 @@ export class PiRpcClient {
     this.cwd = resolve(options.cwd)
     this.logger = options.logger
     const piPath = options.piPath ?? 'pi'
-    // A session file carries the pre-handoff history; without one the child
-    // runs ephemeral (current default behavior).
-    // RPC has no interactive trust prompt; approve the project so Pi loads
-    // its project-local skills (`.agents/skills`, `.pi/skills`) in headless mode.
-    const args = options.sessionFile !== undefined
-      ? ['--mode', 'rpc', '--approve', '--session', options.sessionFile]
-      : ['--mode', 'rpc', '--approve', '--no-session']
+    const args = buildPiRpcArgs({ sessionFile: options.sessionFile, excludeTools: options.excludeTools })
     const spec = piSpawnSpec(piPath, args)
     this.proc = spawn(spec.command, spec.args, {
       cwd: this.cwd,

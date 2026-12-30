@@ -18,99 +18,174 @@ import { PiRpcClient } from "./rpc-client.js";
 export class PiAgentFactory {
     options;
     registryCtx;
+    live = new Set();
+    unloaded = false;
     constructor(options, registryCtx) {
         this.options = options;
         this.registryCtx = registryCtx;
+        // AgentFactory.start's provider is a structural owner: unloading the
+        // plugin must stop and drain every Pi loop it published, even though the
+        // Pi branch bypasses the native AgentLoop's own ownership tracker.
+        registryCtx.effect(() => () => this.unload(), 'pi-agent.factory');
     }
-    async createAgent(ownerCtx, options) {
-        const id = options.sessionId;
-        this.options.trace?.(`createAgent id=${String(id)} meta=${JSON.stringify(options.meta)}`);
-        if (options.signal?.aborted)
+    /**
+     * DSH 0.4's single AgentFactory entry point. The registry resolves a fresh
+     * Session, supplied data, or a stored Session into one of three request
+     * shapes; all three still produce the same Pi loop and publication order.
+     */
+    async start(ownerCtx, request) {
+        this.assertActive();
+        switch (request.kind) {
+            case 'create':
+                return this.startFresh(ownerCtx, request);
+            case 'data':
+                return this.startFromData(ownerCtx, request);
+            case 'resume':
+                return this.startResume(ownerCtx, request);
+        }
+    }
+    async startFresh(ownerCtx, request) {
+        const id = request.sessionId;
+        this.assertActive();
+        this.options.trace?.(`start create id=${String(id)} meta=${JSON.stringify(request.meta)}`);
+        if (request.signal?.aborted)
             throw new Error(`agent "${id}" creation aborted`);
-        const createOptions = {
-            ...(options.seed === undefined ? {} : { seed: options.seed }),
-            ...(options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount }),
-            ...(options.parentSource === undefined ? {} : { parentSource: options.parentSource }),
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-        };
-        const data = await this.registryCtx.sessionData.create(id, options.meta === undefined ? undefined : { ...options.meta }, createOptions);
+        // Seed/fork import goes through `data` in DSH 0.4, so a create request
+        // only needs storage metadata plus the caller's cancellation.
+        const data = await this.registryCtx.sessionData.create(id, request.meta === undefined ? undefined : { ...request.meta }, request.signal === undefined ? undefined : { signal: request.signal });
+        if (request.signal?.aborted) {
+            await this.closeAfterAbort(data, id);
+            throw new Error(`agent "${id}" creation aborted`);
+        }
+        this.assertActive();
         let session;
         try {
             session = this.registryCtx.sessions.prepare(data, { mode: 'create' });
         }
         catch (error) {
             await data.close().catch(() => undefined);
-            this.options.trace?.(`createAgent prepare FAILED id=${String(id)}: ${String(error)}`);
+            this.options.trace?.(`start create prepare FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
         const cwd = session.header.cwd ?? this.options.cwd;
         try {
-            const handle = await this.assembleAndPublish(ownerCtx, 'startup', id, session, cwd, options.agentOptions, options.signal, options.setup, data);
-            this.options.trace?.(`createAgent OK id=${String(id)}`);
+            const handle = await this.assembleAndPublish(ownerCtx, 'startup', id, session, cwd, request.agentOptions, request.signal, request.setup, data);
+            this.options.trace?.(`start create OK id=${String(id)}`);
             return handle;
         }
         catch (error) {
-            this.options.trace?.(`createAgent FAILED id=${String(id)}: ${String(error)}`);
+            this.options.trace?.(`start create FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
     }
-    async createFromData(ownerCtx, data, options) {
+    /**
+     * `data` always describes new/imported/forked history in DSH 0.4: the
+     * registry announces it as `startup`, never `resume`. Taking the request
+     * takes ownership of its writer from this point on.
+     */
+    async startFromData(ownerCtx, request) {
+        const data = request.data;
         const id = data.header.id;
-        this.options.trace?.(`createFromData id=${String(id)} mode=${options.mode}`);
-        if (options.signal?.aborted) {
-            await data.close().catch(() => undefined);
+        this.assertActive();
+        this.options.trace?.(`start data id=${String(id)}`);
+        if (request.signal?.aborted) {
+            await this.closeAfterAbort(data, id);
             throw new Error(`agent "${id}" creation aborted`);
         }
+        this.assertActive();
         let session;
         try {
-            session = this.registryCtx.sessions.prepare(data, { mode: options.mode });
+            session = this.registryCtx.sessions.prepare(data, { mode: 'create' });
         }
         catch (error) {
             await data.close().catch(() => undefined);
-            this.options.trace?.(`createFromData prepare FAILED id=${String(id)}: ${String(error)}`);
+            this.options.trace?.(`start data prepare FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
-        const source = options.mode === 'create' ? 'startup' : 'resume';
         const cwd = session.header.cwd ?? this.options.cwd;
-        const handle = await this.assembleAndPublish(ownerCtx, source, id, session, cwd, options.agentOptions, options.signal, options.setup, data);
-        this.options.trace?.(`createFromData OK id=${String(id)}`);
-        return handle;
+        try {
+            const handle = await this.assembleAndPublish(ownerCtx, 'startup', id, session, cwd, request.agentOptions, request.signal, request.setup, data);
+            this.options.trace?.(`start data OK id=${String(id)}`);
+            return handle;
+        }
+        catch (error) {
+            this.options.trace?.(`start data FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
     }
-    async resume(ownerCtx, options) {
+    async startResume(ownerCtx, request) {
         const persistence = this.registryCtx.get('sessionPersistence');
         if (persistence === undefined) {
             throw new Error('cannot resume: session persistence is not configured (load a dsh-session-persistence backend)');
         }
-        const id = options.resumeSessionId;
-        this.options.trace?.(`resume id=${String(id)}`);
-        if (options.signal?.aborted)
+        const id = request.sessionId;
+        this.assertActive();
+        this.options.trace?.(`start resume id=${String(id)}`);
+        if (request.signal?.aborted)
             throw new Error(`agent "${id}" resume aborted`);
         // `open(..., { mode: 'write' })` claims single-writer ownership and closes
         // any interrupted final turn in the opened data. SessionData owns the write
-        // handle; the factory only closes the data when the agent is torn down.
+        // handle; the factory closes the data when the Agent is torn down.
         const data = await this.registryCtx.sessionData.open(id, {
             mode: 'write',
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
+            ...(request.signal === undefined ? {} : { signal: request.signal }),
         });
+        if (request.signal?.aborted) {
+            await this.closeAfterAbort(data, id);
+            throw new Error(`agent "${id}" resume aborted`);
+        }
+        this.assertActive();
         let session;
         try {
             session = this.registryCtx.sessions.prepare(data, { mode: 'restore' });
         }
         catch (error) {
             await data.close().catch(() => undefined);
-            this.options.trace?.(`resume prepare FAILED id=${String(id)}: ${String(error)}`);
+            this.options.trace?.(`start resume prepare FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
         const cwd = session.header.cwd ?? this.options.cwd;
         try {
-            const handle = await this.assembleAndPublish(ownerCtx, 'resume', id, session, cwd, options.agentOptions, options.signal, options.setup, data);
-            this.options.trace?.(`resume OK id=${String(id)}`);
+            const handle = await this.assembleAndPublish(ownerCtx, 'resume', id, session, cwd, request.agentOptions, request.signal, request.setup, data);
+            this.options.trace?.(`start resume OK id=${String(id)}`);
             return handle;
         }
         catch (error) {
-            this.options.trace?.(`resume FAILED id=${String(id)}: ${String(error)}`);
+            this.options.trace?.(`start resume FAILED id=${String(id)}: ${String(error)}`);
             throw error;
         }
+    }
+    /** Release a writer acquired for a request that lost its cancellation race. */
+    async closeAfterAbort(data, id) {
+        try {
+            await data.close();
+        }
+        catch (error) {
+            this.options.trace?.(`start aborted close FAILED id=${String(id)}: ${String(error)}`);
+        }
+    }
+    /** Refuse new work once the owning plugin context has begun unloading. */
+    assertActive() {
+        if (this.unloaded)
+            throw new Error('pi agent factory is not active');
+    }
+    /**
+     * Drain every live Pi handle when the factory's provider unloads. Handles
+     * are idempotent, so owner-initiated disposal racing this pass is safe.
+     */
+    async unload() {
+        if (this.unloaded)
+            return;
+        this.unloaded = true;
+        const releases = [...this.live];
+        const settled = await Promise.allSettled(releases.map((release) => release()));
+        const failures = settled
+            .filter((entry) => entry.status === 'rejected')
+            .map((entry) => entry.reason);
+        if (failures.length === 1)
+            throw failures[0];
+        if (failures.length > 1)
+            throw new AggregateError(failures, 'pi agent factory disposal failed');
     }
     /**
      * Resolve a reader for durable image attachments from the host's attachment
@@ -168,6 +243,7 @@ export class PiAgentFactory {
             model: model === '' ? undefined : model,
             piPath: this.options.piPath,
             sessionFile,
+            excludeTools: this.options.excludeTools,
             logger: this.options.logger,
         });
         const agent = new PiAgent({
@@ -193,6 +269,7 @@ export class PiAgentFactory {
         let detachSession;
         let detachAgent;
         let disposing;
+        let release;
         const dispose = () => (disposing ??= (async () => {
             try {
                 agent.dispose();
@@ -206,6 +283,8 @@ export class PiAgentFactory {
                 }
                 finally {
                     // PiAgent.dispose() already unwinds its own scope.
+                    if (release !== undefined)
+                        this.live.delete(release);
                 }
             }
         })());
@@ -232,7 +311,11 @@ export class PiAgentFactory {
             }
             detachAgent = this.registryCtx.agents.enter(agent);
             await this.registryCtx.agents.announce(agent, source, signal);
-            return { agent, dispose: () => dispose().then(() => undefined) };
+            this.assertActive();
+            const owned = { agent, dispose: () => dispose().then(() => undefined) };
+            release = owned.dispose;
+            this.live.add(release);
+            return owned;
         }
         catch (error) {
             unfollowOwner?.();

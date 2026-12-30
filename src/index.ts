@@ -82,6 +82,12 @@ export interface Config {
   cwd?: string
   /** Pi model route (`provider/model`, e.g. `anthropic/claude-sonnet-4-5`). */
   model?: string
+  /**
+   * Pi tool names or glob patterns (e.g. `['subagent', 'mcp__*']`) hidden from
+   * the model. Forwarded to every `pi --mode rpc` child as
+   * `--exclude-tools`; Pi decides which registered tools match. Default: none.
+   */
+  excludeTools?: string[]
   /** Protocol diagnostics; written to `<os tmpdir>/dsh-pi-agent.log`. */
   debug?: boolean
   /** Route only the `pi` preset to Pi and keep the native loop for all other modes. Default true. */
@@ -92,7 +98,7 @@ export interface Config {
   presetName?: string
   /** Preset description shown in the mode picker. */
   presetDescription?: string
-  /** Preset sort order (default 5). */
+  /** Preset sort order (default 10, after the shipped presets). */
   presetOrder?: number
   /** Register the preset in the picker (default true). */
   registerPreset?: boolean
@@ -104,6 +110,7 @@ export const Config = z.object({
   piPath: z.string(),
   cwd: z.string(),
   model: z.string(),
+  excludeTools: z.array(z.string()),
   debug: z.boolean(),
   modeAware: z.boolean(),
   presetId: z.string(),
@@ -130,7 +137,14 @@ export function apply(ctx: Context, config: Config): void {
     const logger = (line: string): void => {
       trace(`[pi] ${line}`)
     }
-    const factory = new PiAgentFactory({ piPath: config.piPath, cwd, model: config.model, logger, trace }, ctx)
+    const factory = new PiAgentFactory({
+      piPath: config.piPath,
+      cwd,
+      model: config.model,
+      excludeTools: config.excludeTools,
+      logger,
+      trace,
+    }, ctx)
 
     // Legacy form: one factory for every session. Kept for deployments that
     // disable the native agent-loop row and genuinely want Pi everywhere.
@@ -159,7 +173,9 @@ export function apply(ctx: Context, config: Config): void {
         name: config.presetName ?? 'Режим PI',
         description: config.presetDescription
           ?? 'Запускает сессию на движке Pi (pi --mode rpc). Другие режимы используют стандартный движок DSH.',
-        order: config.presetOrder ?? 5,
+        // Shipped DSH presets occupy orders 1-5 (cordis = 5); start after
+        // them so the PI entry sorts next to, not inside, the stock list.
+        order: config.presetOrder ?? 10,
         trace,
       }).catch((error: unknown) => {
         trace(`PI mode preset registration failed: ${String(error)}`)
