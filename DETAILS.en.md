@@ -1,12 +1,12 @@
 # dsh-pi-agent
 
-**Version: 0.4.0**
+**Version: 0.4.1**
 
 [Multilingual README](README.md) | [中文](DETAILS.zh.md) | **English**
 
 > **This is a port.** The original plugin by [@Micheleww](https://github.com/Micheleww)
 > ([Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)) targeted DSH
-> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.4.x** (verified on 0.4.0-rc.2 and 0.4.1-alpha.1), with
+> 0.1.0-rc.7. This repository is that plugin ported to **DSH 0.3.x / 0.4.x** (verified on 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1), with
 > mode-aware preset routing, a Windows launch fix, race-free startup preset
 > registration, durable inbox/persistence wiring, and `dist/` committed so a
 > `git` install works out of the box. See
@@ -111,31 +111,30 @@ Each delegation spawns a fresh `pi -p <task>` in the parent session's working di
 
 ## Requirements
 
-- Node.js `^24.22.3 || >=26.13.1` (the DSH 0.4 engine requirement)
+- Node.js `^24.22.3 || >=26.13.1` (the DSH 0.3/0.4 engine requirement)
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`npm i -g @earendil-works/pi-coding-agent`) on `PATH` (or pass `piPath`)
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.4.x** (verified on 0.4.0-rc.2 and 0.4.1-alpha.1; `@deepseek-ai/cordis` 4.3.0 / 4.3.1-alpha.1, `@deepseek-ai/schemastery` 3.21.0 / 3.21.1-alpha.1, and `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` at the matching DSH version) with a profile exposing `sessions`, `sessionData`, `agents` (the standard frontend assembly)
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x / 0.4.x** (verified on 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1; `@deepseek-ai/cordis` 4.2.1 / 4.3.0 / 4.3.1-alpha.1, `@deepseek-ai/schemastery` 3.20.1 / 3.21.0 / 3.21.1-alpha.1, and `dsh-agent`, `dsh-llm`, `dsh-session`, `dsh-session-data`, `dsh-scope`, `dsh-subagent`, `dsh-session-persistence` at the matching DSH version) with a profile exposing `sessions`, `sessionData`, `agents` (the standard frontend assembly)
 - Peer deps: `@deepseek-ai/cordis`, `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-scope`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-session-data`
 
 ## Install
 
-`dsh-pi-agent` targets **DSH 0.4.x** (verified on 0.4.0-rc.2 and 0.4.1-alpha.1;
-the `@deepseek-ai/dsh-agent` / `dsh-llm` / `dsh-session` / `dsh-session-data` /
-`dsh-scope` / `dsh-subagent` packages follow the DSH version). The plugin in this
-working tree requires the 0.4.x line: DSH 0.4 implements the single
-`AgentFactory.start(ownerCtx, request)` entry point with `create` / `data` /
-`resume` requests, `Agent` requires `wake()`, and the mode dispatcher wraps that
-one `start` method of the native loop. The DSH 0.3.x release remains on the
-previous plugin version, which used the separate `createAgent` /
-`createFromData` / `resume` factory methods. The 0.2.x line targeted DSH
+`dsh-pi-agent` supports **DSH 0.3.x and 0.4.x** (verified on 0.3.0-rc.5,
+0.4.0-rc.2 and 0.4.1-alpha.1; the `@deepseek-ai/dsh-agent` / `dsh-llm` /
+`dsh-session` / `dsh-session-data` / `dsh-scope` / `dsh-subagent` packages
+follow the DSH version). The same build detects the host factory API: DSH 0.4
+implements the single `AgentFactory.start(ownerCtx, request)` entry point with
+`create` / `data` / `resume` requests, and the mode dispatcher wraps that one
+`start` method; DSH 0.3 uses the separate `createAgent` / `createFromData` /
+`resume` methods, and the dispatcher wraps those. The 0.2.x line targeted DSH
 0.2.2-rc.3; the 0.1.x line targeted DSH 0.1.0-rc.7.
 
 The package ships a `dsh.bundle` manifest (`cordis.patch.yml` at its root) and a
 prebuilt `dist/`, so an install needs no profile edit and no local build:
 
 ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.1
 # or directly from GitHub:
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#v0.4.0
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#v0.4.1
 ```
 
 The bundle patch inserts the mode-aware `pi-agent` row and adds the **Режим PI**
@@ -156,7 +155,7 @@ Pin a commit when you want a fixed snapshot rather than `main`'s head:
 Building from source is only needed for development:
 
 ```bash
-npm install                 # devDependencies are the DSH 0.4.x type packages
+npm install                 # devDependencies are the DSH 0.4.x type packages (0.3.x compatibility is covered by tests)
 npm run build               # -> dist/ (committed, so this is a refresh)
 npm pack                    # -> dsh-pi-agent-<version>.tgz
 ```
@@ -164,10 +163,10 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 A self-built tarball installs the same way:
 
 ```bash
-   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.4.0.tgz"
+   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.4.1.tgz"
 ```
 
-### Mounting on DSH 0.4.x
+### Mounting on DSH 0.3.x / 0.4.x
 
 The bundle patch above covers the default mode-aware deployment. Mounting by
 hand is still supported — `ctx.agents.setFactory` accepts exactly **one**

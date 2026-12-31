@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**Version: 0.4.0**
+**Version: 0.4.1**
 
 [Русский](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/README.md) | [中文](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/README-zh.md) | **English**
 
@@ -23,7 +23,7 @@
 
 ## Install
 
-Requires Node.js `^24.22.3 || >=26.13.1`, DSH 0.4.x (verified on 0.4.0-rc.2 and 0.4.1-alpha.1), and the **Pi coding agent** itself (the `pi` CLI). PI Mode sessions cannot start without Pi installed.
+Requires Node.js `^24.22.3 || >=26.13.1`, DSH 0.3.x / 0.4.x (verified on 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1), and the **Pi coding agent** itself (the `pi` CLI). PI Mode sessions cannot start without Pi installed.
 
 1. Install the Pi CLI globally:
    ```bash
@@ -36,7 +36,7 @@ Requires Node.js `^24.22.3 || >=26.13.1`, DSH 0.4.x (verified on 0.4.0-rc.2 and 
    If `pi` is not found, add the npm global bin directory to `PATH` or set `piPath` in the plugin config.
 3. Install the plugin in DSH:
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.1
    ```
 
 After installing, pick **PI Mode** when creating a session. The plugin applies its `dsh.bundle` patch automatically.

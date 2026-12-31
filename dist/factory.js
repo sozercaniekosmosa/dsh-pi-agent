@@ -155,6 +155,121 @@ export class PiAgentFactory {
             throw error;
         }
     }
+    /**
+     * DSH 0.3 entry point: create an empty (or seeded/forked) session. Kept
+     * alongside 0.4 `start({ kind: 'create' })` so one package serves both
+     * DSH lines; its seed/fork fields are ignored only when the host does not
+     * send them.
+     */
+    async createAgent(ownerCtx, options) {
+        const id = options.sessionId;
+        this.assertActive();
+        this.options.trace?.(`createAgent id=${String(id)} meta=${JSON.stringify(options.meta)}`);
+        if (options.signal?.aborted)
+            throw new Error(`agent "${id}" creation aborted`);
+        const createOptions = {
+            ...(options.seed === undefined ? {} : { seed: options.seed }),
+            ...(options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount }),
+            ...(options.parentSource === undefined ? {} : { parentSource: options.parentSource }),
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+        };
+        const data = await this.registryCtx.sessionData.create(id, options.meta === undefined ? undefined : { ...options.meta }, createOptions);
+        if (options.signal?.aborted) {
+            await this.closeAfterAbort(data, id);
+            throw new Error(`agent "${id}" creation aborted`);
+        }
+        this.assertActive();
+        let session;
+        try {
+            session = this.registryCtx.sessions.prepare(data, { mode: 'create' });
+        }
+        catch (error) {
+            await data.close().catch(() => undefined);
+            this.options.trace?.(`createAgent prepare FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+        const cwd = session.header.cwd ?? this.options.cwd;
+        try {
+            const handle = await this.assembleAndPublish(ownerCtx, 'startup', id, session, cwd, options.agentOptions, options.signal, options.setup, data);
+            this.options.trace?.(`createAgent OK id=${String(id)}`);
+            return handle;
+        }
+        catch (error) {
+            this.options.trace?.(`createAgent FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+    }
+    /** DSH 0.3 entry point for caller-owned session data (create or restore). */
+    async createFromData(ownerCtx, data, options) {
+        const id = data.header.id;
+        this.assertActive();
+        this.options.trace?.(`createFromData id=${String(id)} mode=${options.mode}`);
+        if (options.signal?.aborted) {
+            await this.closeAfterAbort(data, id);
+            throw new Error(`agent "${id}" creation aborted`);
+        }
+        this.assertActive();
+        let session;
+        try {
+            session = this.registryCtx.sessions.prepare(data, { mode: options.mode });
+        }
+        catch (error) {
+            await data.close().catch(() => undefined);
+            this.options.trace?.(`createFromData prepare FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+        const source = options.mode === 'create' ? 'startup' : 'resume';
+        const cwd = session.header.cwd ?? this.options.cwd;
+        try {
+            const handle = await this.assembleAndPublish(ownerCtx, source, id, session, cwd, options.agentOptions, options.signal, options.setup, data);
+            this.options.trace?.(`createFromData OK id=${String(id)}`);
+            return handle;
+        }
+        catch (error) {
+            this.options.trace?.(`createFromData FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+    }
+    /** DSH 0.3 entry point: reopen a persisted session for writing. */
+    async resume(ownerCtx, options) {
+        const persistence = this.registryCtx.get('sessionPersistence');
+        if (persistence === undefined) {
+            throw new Error('cannot resume: session persistence is not configured (load a dsh-session-persistence backend)');
+        }
+        const id = options.resumeSessionId;
+        this.assertActive();
+        this.options.trace?.(`resume id=${String(id)}`);
+        if (options.signal?.aborted)
+            throw new Error(`agent "${id}" resume aborted`);
+        const data = await this.registryCtx.sessionData.open(id, {
+            mode: 'write',
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+        });
+        if (options.signal?.aborted) {
+            await this.closeAfterAbort(data, id);
+            throw new Error(`agent "${id}" resume aborted`);
+        }
+        this.assertActive();
+        let session;
+        try {
+            session = this.registryCtx.sessions.prepare(data, { mode: 'restore' });
+        }
+        catch (error) {
+            await data.close().catch(() => undefined);
+            this.options.trace?.(`resume prepare FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+        const cwd = session.header.cwd ?? this.options.cwd;
+        try {
+            const handle = await this.assembleAndPublish(ownerCtx, 'resume', id, session, cwd, options.agentOptions, options.signal, options.setup, data);
+            this.options.trace?.(`resume OK id=${String(id)}`);
+            return handle;
+        }
+        catch (error) {
+            this.options.trace?.(`resume FAILED id=${String(id)}: ${String(error)}`);
+            throw error;
+        }
+    }
     /** Release a writer acquired for a request that lost its cancellation race. */
     async closeAfterAbort(data, id) {
         try {

@@ -1,12 +1,12 @@
 # dsh-pi-agent
 
-**版本：0.4.0**
+**版本：0.4.1**
 
 [简体](README.md) | **中文** | [English](DETAILS.en.md)
 
 > **这是一个移植版。** 原插件由 [@Micheleww](https://github.com/Micheleww)
 > 开发（[Micheleww/dsh-pi-agent](https://github.com/Micheleww/dsh-pi-agent)），面向 DSH
-> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.4.x**（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证）的版本，带模式感知（mode-aware）
+> 0.1.0-rc.7。本仓库是该插件移植到 **DSH 0.3.x / 0.4.x**（已在 0.3.0-rc.5、0.4.0-rc.2 和 0.4.1-alpha.1 上验证）的版本，带模式感知（mode-aware）
 > 预设路由、Windows 启动修复、启动时无竞态的预设注册、可靠的 inbox 与持久化连接，并提交了 `dist/`，使 `git`
 > 安装开箱即用。完整差异摘要见 [CHANGES.md](CHANGES.md)。
 
@@ -105,29 +105,29 @@ Pi 模式：         [历史已加载] ── 第 4 轮 ── …  （Pi loop�
 
 ## 依赖
 
-- Node.js `^24.22.3 || >=26.13.1`（DSH 0.4 的引擎要求）
+- Node.js `^24.22.3 || >=26.13.1`（DSH 0.3/0.4 的引擎要求）
 - [`pi`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`npm i -g @earendil-works/pi-coding-agent`）在 `PATH` 上（或传入 `piPath`）
-- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.4.x**（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证；`@deepseek-ai/cordis` 4.3.0 / 4.3.1-alpha.1，`@deepseek-ai/schemastery` 3.21.0 / 3.21.1-alpha.1，`dsh-agent`、`dsh-llm`、`dsh-session`、`dsh-session-data`、`dsh-scope`、`dsh-subagent`、`dsh-session-persistence` 与对应 DSH 版本一致），profile 需暴露 `sessions`、`sessionData`、`agents`（标准前端装配）
+- [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) **0.3.x / 0.4.x**（已在 0.3.0-rc.5、0.4.0-rc.2 和 0.4.1-alpha.1 上验证；`@deepseek-ai/cordis` 4.2.1 / 4.3.0 / 4.3.1-alpha.1，`@deepseek-ai/schemastery` 3.20.1 / 3.21.0 / 3.21.1-alpha.1，`dsh-agent`、`dsh-llm`、`dsh-session`、`dsh-session-data`、`dsh-scope`、`dsh-subagent`、`dsh-session-persistence` 与对应 DSH 版本一致），profile 需暴露 `sessions`、`sessionData`、`agents`（标准前端装配）
 - peer 依赖：`@deepseek-ai/cordis`、`@deepseek-ai/dsh-agent`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-session-data`
 
 ## 安装
 
-`dsh-pi-agent` 面向 **DSH 0.4.x**（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证；
-`@deepseek-ai/dsh-agent` / `dsh-llm` / `dsh-session` / `dsh-session-data` /
-`dsh-scope` / `dsh-subagent` 跟随对应的 DSH 版本）。当前工作树中的插件要求
-0.4.x：DSH 0.4 的工厂只有一个入口 `AgentFactory.start(ownerCtx, request)`，
-请求类型为 `create` / `data` / `resume`；`Agent` 新增了必需方法 `wake()`；
-模式调度器包装的就是原生循环的这个 `start` 方法。面向 DSH 0.3.x 的发行版停留在
-旧版插件，当时使用独立的 `createAgent` / `createFromData` / `resume`
-工厂方法。0.2.x 系列面向 DSH 0.2.2-rc.3；0.1.x 系列面向 DSH 0.1.0-rc.7。
+`dsh-pi-agent` 支持 **DSH 0.3.x 和 0.4.x**（已在 0.3.0-rc.5、0.4.0-rc.2 和
+0.4.1-alpha.1 上验证；`@deepseek-ai/dsh-agent` / `dsh-llm` / `dsh-session` /
+`dsh-session-data` / `dsh-scope` / `dsh-subagent` 跟随对应的 DSH 版本）。
+同一份构建会检测宿主工厂 API：DSH 0.4 使用单一入口
+`AgentFactory.start(ownerCtx, request)`，请求类型为 `create` / `data` /
+`resume`，模式调度器包装该 `start` 方法；DSH 0.3 使用独立的 `createAgent` /
+`createFromData` / `resume` 方法，调度器包装这些方法。0.2.x 系列面向 DSH
+0.2.2-rc.3；0.1.x 系列面向 DSH 0.1.0-rc.7。
 
 包内自带 `dsh.bundle` manifest（根目录的 `cordis.patch.yml`）和预构建的
 `dist/`，因此安装无需修改 profile，也无需本地构建：
 
 ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.1
 # 或直接从 GitHub 安装：
-dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#v0.4.0
+dsh plugin --profile <name> add github:sozercaniekosmosa/dsh-pi-agent#v0.4.1
 ```
 
 bundle patch 会插入模式感知的 `pi-agent` 行，并把 **Режим PI** 预设加入选择器。
@@ -146,7 +146,7 @@ bundle patch 会插入模式感知的 `pi-agent` 行，并把 **Режим PI** 
 只有在开发时才需要从源码构建：
 
 ```bash
-npm install                 # devDependencies 是 DSH 0.4.x 的类型包
+npm install                 # devDependencies 是 DSH 0.4.x 的类型包（0.3.x 兼容性由测试覆盖）
 npm run build               # -> dist/（已提交，这一步只是刷新）
 npm pack                    # -> dsh-pi-agent-<version>.tgz
 ```
@@ -154,10 +154,10 @@ npm pack                    # -> dsh-pi-agent-<version>.tgz
 自己打包的 tarball 安装方式相同：
 
 ```bash
-   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.4.0.tgz"
+   dsh plugin --profile <name> add "file:/absolute/path/dsh-pi-agent-0.4.1.tgz"
 ```
 
-### 在 DSH 0.4.x 上挂载
+### 在 DSH 0.3.x / 0.4.x 上挂载
 
 上面的 bundle patch 覆盖了默认的模式感知部署。手动挂载仍然受支持——
 `ctx.agents.setFactory` 只接受**一个**工厂，所以手动部署要么用模式感知行

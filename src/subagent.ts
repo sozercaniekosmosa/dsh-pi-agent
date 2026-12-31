@@ -145,11 +145,15 @@ export function buildSubagentArgs(
 }
 
 class PiSubagentProvider implements SubagentProvider {
-  readonly capabilities: SubagentCapabilities = {
+  // `outputSchema` was a required capability in DSH 0.3 and was removed from
+  // the interface in 0.4. Report it as false for 0.3 hosts; extra fields are
+  // harmless on 0.4.
+  readonly capabilities = {
     agentOptions: false,
     agentPreset: false,
+    outputSchema: false,
     depthLimit: false,
-  }
+  } as unknown as SubagentCapabilities
   // The child is a fresh pi process: no parent conversation crosses the boundary.
   readonly inheritsParentContext = false
 

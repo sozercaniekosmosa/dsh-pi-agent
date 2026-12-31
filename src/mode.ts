@@ -30,6 +30,15 @@ import type {
 } from '@deepseek-ai/dsh-agent'
 import type { ReadonlySessionData } from '@deepseek-ai/dsh-session-data'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {
+  CompatAgentFactory,
+  LegacyAgentFactory,
+  LegacyCreateAgentFromDataOptions,
+  LegacyCreateAgentOptions,
+  LegacyResumeAgentOptions,
+  PresetDataService,
+} from './compat.ts'
+import { hasLegacy, hasStart, resumeFactory, startRequestFactory } from './compat.ts'
 
 /** Structural view of a service we reach without pulling in its package types. */
 type AnyRecord = Record<string, unknown>
@@ -63,7 +72,7 @@ function concrete(value: unknown): unknown {
 }
 
 /** The native AgentLoop factory surface the dispatcher patches. */
-type NativeFactory = AgentFactory
+type NativeFactory = CompatAgentFactory
 
 /**
  * Locate the native `agent-loop` factory.
@@ -77,23 +86,24 @@ export function nativeAgentFactory(ctx: Context): NativeFactory | undefined {
   if (target === null || typeof target !== 'object') return undefined
 
   // 0.4 keeps the factory as a plain `{ start }` holder on the AgentLoop
-  // service. The holder deliberately prevents Cordis from tracing the factory
-  // itself, so unwrap the service but treat the holder as the patch target.
-  const holder = (target as { factory?: unknown }).factory
-  const factory = holder !== null && typeof holder === 'object' ? concrete(holder) : target
-  return factory !== null && typeof factory === 'object'
-    && typeof (factory as Partial<NativeFactory>).start === 'function'
-    ? factory as NativeFactory
-    : undefined
+  // service; patch that holder. 0.3 kept the holder too, but exposed the
+  // createAgent/resume/createFromData entry points on the service itself (the
+  // holder delegated to those methods), so patch the service there � the shape
+  // the 0.3 plugin has always intercepted.
+  const holderRaw = (target as { factory?: unknown }).factory
+  const holder = holderRaw !== null && typeof holderRaw === 'object' ? concrete(holderRaw) : undefined
+  if (holder !== undefined && hasStart(holder)) return holder
+  if (hasLegacy(target)) return target
+  if (holder !== undefined && hasLegacy(holder)) return holder
+  // The dispatcher also supports the 0.4 `start` entry on the service itself
+  // for hosts that expose it without a holder.
+  if (hasStart(target)) return target
+  return undefined
 }
 
 interface PresetHint {
   readonly defaultId?: string
   mount?(ctx: Context, id?: string): Promise<unknown>
-}
-
-interface PresetDataService {
-  open(id: SessionId, options: { readonly mode: 'read'; readonly signal?: AbortSignal }): Promise<ReadonlySessionData>
 }
 
 interface PresetPluginRow {
@@ -128,8 +138,8 @@ interface ModeDispatcherOptions {
   readonly host: Context
   readonly piPresetId: string
   readonly fallback: 'pi' | 'native'
-  readonly pi: AgentFactory
-  readonly native: AgentFactory
+  readonly pi: CompatAgentFactory
+  readonly native: CompatAgentFactory
   readonly trace?: (line: string) => void
 }
 
@@ -145,29 +155,91 @@ function presetFromLog(data: ReadonlySessionData): string | undefined {
   return preset
 }
 
-/** Route DSH 0.4 start requests to Pi or the native loop by session preset. */
-export class ModeAwareAgentFactory implements AgentFactory {
+/** Route DSH 0.3/0.4 create/resume requests to Pi or the native loop by session preset. */
+export class ModeAwareAgentFactory implements AgentFactory, LegacyAgentFactory {
   private readonly records = new Map<SessionId, LiveAgentRecord>()
   private readonly switches = new Map<SessionId, Promise<void>>()
+  private readonly hostApi: 'start' | 'legacy'
 
-  constructor(private readonly options: ModeDispatcherOptions) {}
+  constructor(private readonly options: ModeDispatcherOptions) {
+    // A 0.4 native factory exposes `start`; a 0.3 one exposes the legacy
+    // three-method surface. Both package factories implement both shapes, so
+    // the host's native factory decides which one the dispatcher uses.
+    this.hostApi = hasStart(options.native) || !hasLegacy(options.native) ? 'start' : 'legacy'
+  }
 
   async start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle> {
     if (request.kind === 'create') {
       const preset = this.presetForMeta(request.meta)
       const engine = this.engineFor(preset)
-      const handle = await this.factoryFor(engine).start(ownerCtx, request)
+      const handle = await startRequestFactory(this.factoryFor(engine), this.hostApi, ownerCtx, request)
       return this.track(engine, preset, ownerCtx, request.agentOptions, handle)
     }
 
     if (request.kind === 'data') {
       const preset = this.presetForData(request.data)
       const engine = this.engineFor(preset)
-      const handle = await this.factoryFor(engine).start(ownerCtx, request)
+      const handle = await startRequestFactory(this.factoryFor(engine), this.hostApi, ownerCtx, request)
       return this.track(engine, preset, ownerCtx, request.agentOptions, handle)
     }
 
-    const id = request.sessionId
+    return this.resumeTracked(ownerCtx, {
+      resumeSessionId: request.sessionId,
+      ...(request.agentOptions === undefined ? {} : { agentOptions: request.agentOptions }),
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+      ...(request.setup === undefined ? {} : { setup: request.setup }),
+    })
+  }
+
+  /** DSH 0.3 entry point: create a fresh/seeded agent. */
+  async createAgent(ownerCtx: Context, options: LegacyCreateAgentOptions): Promise<AgentHandle> {
+    const preset = this.presetForMeta(options.meta)
+    const engine = this.engineFor(preset)
+    const factory = this.factoryFor(engine)
+    const handle = this.hostApi === 'legacy' && typeof factory.createAgent === 'function'
+      ? await factory.createAgent(ownerCtx, options)
+      : await startRequestFactory(factory, this.hostApi, ownerCtx, {
+        kind: 'create',
+        sessionId: options.sessionId,
+        ...(options.meta === undefined ? {} : { meta: options.meta }),
+        ...(options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.setup === undefined ? {} : { setup: options.setup }),
+      })
+    return this.track(engine, preset, ownerCtx, options.agentOptions, handle)
+  }
+
+  /** DSH 0.3 entry point: route caller-owned session data by its durable preset. */
+  async createFromData(
+    ownerCtx: Context,
+    data: Parameters<LegacyAgentFactory['createFromData']>[1],
+    options: LegacyCreateAgentFromDataOptions,
+  ): Promise<AgentHandle> {
+    const preset = this.presetForData(data)
+    const engine = this.engineFor(preset)
+    const factory = this.factoryFor(engine)
+    const handle = this.hostApi === 'legacy' && typeof factory.createFromData === 'function'
+      ? await factory.createFromData(ownerCtx, data, options)
+      : await startRequestFactory(factory, this.hostApi, ownerCtx, {
+        kind: 'data',
+        data,
+        ...(options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.setup === undefined ? {} : { setup: options.setup }),
+      })
+    return this.track(engine, preset, ownerCtx, options.agentOptions, handle)
+  }
+
+  /** DSH 0.3 entry point: resume a persisted session, joining a live switch. */
+  async resume(ownerCtx: Context, options: LegacyResumeAgentOptions): Promise<AgentHandle> {
+    return this.resumeTracked(ownerCtx, options)
+  }
+
+  private async resumeTracked(
+    ownerCtx: Context,
+    options: LegacyResumeAgentOptions,
+  ): Promise<AgentHandle> {
+    const id = options.resumeSessionId
     // A preset switch replaces the loop asynchronously (dispose old, resume
     // same durable session). DSH reacts to the disposal by promoting the
     // session back to a live agent, so a second resume can arrive in the gap
@@ -181,10 +253,12 @@ export class ModeAwareAgentFactory implements AgentFactory {
       this.options.trace?.(`resume joined live ${live.engine} id=${String(id)}`)
       return this.borrow(live)
     }
-    const preset = await this.presetForResume(id, request.signal)
+    const preset = await this.presetForResume(id, options.signal)
     const engine = this.engineFor(preset)
-    const handle = await this.factoryFor(engine).start(ownerCtx, request)
-    return this.track(engine, preset, ownerCtx, request.agentOptions, handle)
+    const handle = await resumeFactory(
+      this.factoryFor(engine), this.hostApi, ownerCtx, options,
+    )
+    return this.track(engine, preset, ownerCtx, options.agentOptions, handle)
   }
 
   /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
@@ -310,9 +384,8 @@ export class ModeAwareAgentFactory implements AgentFactory {
       )
     }
     this.options.trace?.(`live engine switch resuming ${target} id=${String(sessionId)}`)
-    const handle = await this.factoryFor(target).start(record.ownerCtx, {
-      kind: 'resume',
-      sessionId,
+    const handle = await resumeFactory(this.factoryFor(target), this.hostApi, record.ownerCtx, {
+      resumeSessionId: sessionId,
       ...(agentOptions === undefined ? {} : { agentOptions }),
       setup: this.switchSetup(presetId),
     })
@@ -379,14 +452,15 @@ export class ModeAwareAgentFactory implements AgentFactory {
     return usePi ? 'pi' : 'native'
   }
 
-  private factoryFor(engine: EngineKind): AgentFactory {
+  private factoryFor(engine: EngineKind): CompatAgentFactory {
     return engine === 'pi' ? this.options.pi : this.options.native
   }
 }
 
 /**
- * Patch the native loop factory's single 0.4 `start` entry point so every
- * request first consults the dispatcher. The registration remains untouched,
+ * Patch the native loop factory's entry points so every request first consults
+ * the dispatcher. 0.4 exposes a single `start`; 0.3 exposes
+ * createAgent/resume/createFromData. The registration remains untouched,
  * which keeps the hot swap reversible and native factory ownership intact.
  */
 export function installModeDispatcher(
@@ -394,37 +468,59 @@ export function installModeDispatcher(
   options: {
     readonly piPresetId: string
     readonly fallback: 'pi' | 'native'
-    readonly pi: AgentFactory
+    readonly pi: CompatAgentFactory
     readonly trace?: (line: string) => void
   },
 ): ModeAwareAgentFactory {
   const native = nativeAgentFactory(ctx)
   if (native === undefined) throw new Error('dsh-pi-agent: native agent-loop factory is not available')
   const target = native
-  const ownStart = Object.getOwnPropertyDescriptor(target, 'start')
+  const legacy = !hasStart(target) && hasLegacy(target)
+  const restores: (() => void)[] = []
+  let nativeDelegate: CompatAgentFactory
+  let dispatcher: ModeAwareAgentFactory
 
-  // Bind the originals before patching: the dispatcher must delegate to the
-  // real loop, not back into its own wrapper.
-  const nativeDelegate: AgentFactory = {
-    start: target.start.bind(target),
-  }
-  const dispatcher = new ModeAwareAgentFactory({
-    host: ctx,
-    piPresetId: options.piPresetId,
-    fallback: options.fallback,
-    pi: options.pi,
-    native: nativeDelegate,
-    ...(options.trace === undefined ? {} : { trace: options.trace }),
-  })
-  target.start = (ownerCtx, request) => dispatcher.start(ownerCtx, request)
-
-  const restore = (descriptor: PropertyDescriptor | undefined): void => {
-    if (descriptor !== undefined) {
-      Object.defineProperty(target, 'start', descriptor)
-      return
+  if (!legacy) {
+    const ownStart = Object.getOwnPropertyDescriptor(target, 'start')
+    // Bind the originals before patching: the dispatcher must delegate to the
+    // real loop, not back into its own wrapper.
+    nativeDelegate = { start: target.start!.bind(target) }
+    dispatcher = new ModeAwareAgentFactory({
+      host: ctx,
+      piPresetId: options.piPresetId,
+      fallback: options.fallback,
+      pi: options.pi,
+      native: nativeDelegate,
+      ...(options.trace === undefined ? {} : { trace: options.trace }),
+    })
+    target.start = (ownerCtx, request) => dispatcher.start(ownerCtx, request)
+    restores.push(() => restoreMethod(target, 'start', ownStart))
+  } else {
+    const ownCreate = Object.getOwnPropertyDescriptor(target, 'createAgent')
+    const ownResume = Object.getOwnPropertyDescriptor(target, 'resume')
+    const ownCreateFromData = Object.getOwnPropertyDescriptor(target, 'createFromData')
+    nativeDelegate = {
+      createAgent: target.createAgent!.bind(target),
+      resume: target.resume!.bind(target),
+      createFromData: target.createFromData!.bind(target),
     }
-    delete (target as unknown as Record<string, unknown>).start
+    dispatcher = new ModeAwareAgentFactory({
+      host: ctx,
+      piPresetId: options.piPresetId,
+      fallback: options.fallback,
+      pi: options.pi,
+      native: nativeDelegate,
+      ...(options.trace === undefined ? {} : { trace: options.trace }),
+    })
+    target.createAgent = (ownerCtx, createOptions) => dispatcher.createAgent(ownerCtx, createOptions)
+    target.resume = (ownerCtx, resumeOptions) => dispatcher.resume(ownerCtx, resumeOptions)
+    target.createFromData = (ownerCtx, data, createOptions) =>
+      dispatcher.createFromData(ownerCtx, data, createOptions)
+    restores.push(() => restoreMethod(target, 'createAgent', ownCreate))
+    restores.push(() => restoreMethod(target, 'resume', ownResume))
+    restores.push(() => restoreMethod(target, 'createFromData', ownCreateFromData))
   }
+
   const events = ctx as unknown as {
     on?: (
       name: string,
@@ -442,10 +538,20 @@ export function installModeDispatcher(
   }
   ctx.effect(() => () => {
     offPreset?.()
-    restore(ownStart)
+    for (const restore of restores) restore()
   }, 'pi-mode.dispatcher')
-  options.trace?.('mode-aware dispatcher installed over the native agent-loop')
+  options.trace?.(
+    `mode-aware dispatcher installed over the native agent-loop (${legacy ? '0.3' : '0.4'} API)`,
+  )
   return dispatcher
+}
+
+function restoreMethod(target: object, key: string, descriptor: PropertyDescriptor | undefined): void {
+  if (descriptor !== undefined) {
+    Object.defineProperty(target, key, descriptor)
+    return
+  }
+  delete (target as unknown as Record<string, unknown>)[key]
 }
 
 /**

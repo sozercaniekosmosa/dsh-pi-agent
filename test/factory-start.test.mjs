@@ -272,3 +272,77 @@ test('factory unload drains live Pi agents and refuses new starts', async (t) =>
     )
   })
 })
+
+// ---- DSH 0.3 legacy AgentFactory surface ----
+
+test('legacy createAgent forwards seed/fork options and publishes startup', async (t) => {
+  await withTempHome(t, async () => {
+    const h = harness(t)
+    const seed = [{ type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } }]
+    const parentSource = { sessionId: 'parent-session', endSeq: 1 }
+    const handle = await h.factory.createAgent(new Context(), {
+      sessionId: /** @type {any} */ ('legacy-create'),
+      meta: { cwd: 'D:/work', agentPreset: 'pi', isSeeded: true },
+      seed,
+      inheritedEventCount: /** @type {any} */ (1),
+      parentSource,
+      agentOptions: { provider: 'test', model: 'm' },
+    })
+
+    assert.equal(handle.agent.id, 'legacy-create')
+    assert.ok(handle.agent instanceof PiAgent)
+    assert.deepEqual(h.writes, [{
+      kind: 'create',
+      id: 'legacy-create',
+      meta: { cwd: 'D:/work', agentPreset: 'pi', isSeeded: true },
+      options: { seed, inheritedEventCount: 1, parentSource },
+    }])
+    assert.equal(h.prepared[0].options.mode, 'create')
+    assert.deepEqual(h.announcements.map(({ agent, signal, ...rest }) => rest), [
+      { kind: 'session', id: 'legacy-create' },
+      { kind: 'agent', id: 'legacy-create', source: 'startup' },
+    ])
+
+    await handle.dispose()
+    assert.equal(h.dataById.get('legacy-create').closed, 1)
+  })
+})
+
+test('legacy createFromData preserves restore mode and announces resume', async (t) => {
+  await withTempHome(t, async () => {
+    const h = harness(t)
+    const data = makeData('legacy-restore', 'D:/work')
+    const handle = await h.factory.createFromData(new Context(), data, { mode: 'restore' })
+
+    assert.equal(handle.agent.id, 'legacy-restore')
+    assert.equal(h.prepared[0].options.mode, 'restore')
+    assert.deepEqual(h.announcements.map(({ agent, signal, ...rest }) => rest), [
+      { kind: 'session', id: 'legacy-restore' },
+      { kind: 'agent', id: 'legacy-restore', source: 'resume' },
+    ])
+    await handle.dispose()
+    assert.equal(data.closed, 1)
+  })
+})
+
+test('legacy resume opens the writer and restores the session', async (t) => {
+  await withTempHome(t, async () => {
+    const h = harness(t)
+    const handle = await h.factory.resume(new Context(), {
+      resumeSessionId: /** @type {any} */ ('legacy-resume'),
+      agentOptions: { model: 'm' },
+    })
+
+    assert.equal(handle.agent.id, 'legacy-resume')
+    assert.deepEqual(h.writes, [{
+      kind: 'open', id: 'legacy-resume', options: { mode: 'write' },
+    }])
+    assert.equal(h.prepared[0].options.mode, 'restore')
+    assert.deepEqual(h.announcements.map(({ agent, signal, ...rest }) => rest), [
+      { kind: 'session', id: 'legacy-resume' },
+      { kind: 'agent', id: 'legacy-resume', source: 'resume' },
+    ])
+    await handle.dispose()
+    assert.equal(h.dataById.get('legacy-resume').closed, 1)
+  })
+})

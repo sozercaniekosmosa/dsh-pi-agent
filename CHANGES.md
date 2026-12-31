@@ -1,9 +1,45 @@
 # Changes relative to upstream (Micheleww/dsh-pi-agent)
 
-Upstream targeted **DSH 0.1.0-rc.7**. This tree is ported to **DSH 0.4.x**
-(verified on 0.4.0-rc.2 and 0.4.1-alpha.1; `@deepseek-ai/cordis` 4.3.0 / 4.3.1-alpha.1,
-`@deepseek-ai/schemastery` 3.21.0 / 3.21.1-alpha.1) and keeps the earlier
-0.3.x, 0.2.x and 0.1.x compatibility notes below.
+Upstream targeted **DSH 0.1.0-rc.7**. This tree supports **DSH 0.3.x and
+0.4.x** (verified on 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1;
+`@deepseek-ai/cordis` 4.2.1 / 4.3.0 / 4.3.1-alpha.1, `@deepseek-ai/schemastery`
+3.20.1 / 3.21.0 / 3.21.1-alpha.1) and keeps the earlier 0.3.x, 0.2.x and 0.1.x
+compatibility notes below.
+
+## 0.4.1
+
+### DSH 0.3.x restored alongside DSH 0.4.x
+
+The 0.4.0 release replaced the 0.3 `AgentFactory` methods with 0.4's
+`start(ownerCtx, request)` and narrowed the peer ranges to 0.4 only. On
+DSH 0.3.x (for example the current desktop runtime 0.3.0-rc.5) the plugin was
+therefore rejected/missing from the plugin list. This release makes one package
+serve both DSH lines again.
+
+- `PiAgentFactory` now implements both surfaces: the 0.4 `start` entry point
+  and the legacy 0.3 `createAgent` / `createFromData` / `resume` methods,
+  including the 0.3 seed/fork fields (`seed`, `inheritedEventCount`,
+  `parentSource`) and the `create` / `restore` mode for caller-owned data.
+- `ModeAwareAgentFactory` exposes both APIs and routes legacy
+  `createAgent` / `createFromData` / `resume` calls by durable preset, keeping
+  serialized live switches, model carry-over, join-live-resume and teardown
+  error handling. Live switches use `start({ kind: 'resume' })` on 0.4 and
+  legacy `resume` on 0.3.
+- `installModeDispatcher` detects the host factory shape: on 0.4 it patches the
+  native `agentLoop.factory.start` entry point; on 0.3 it patches the service's
+  `createAgent` / `resume` / `createFromData` methods (the methods the 0.3
+  holder delegates to) and restores each original descriptor on unload.
+- The subagent capability declaration reports `outputSchema: false` again,
+  which DSH 0.3 requires, while remaining harmless on 0.4.
+- Peer dependency ranges now accept DSH `0.3.0-rc.5` and the 0.4 prereleases
+  (`0.4.0-rc.2`, `0.4.1-alpha.1`), plus cordis `4.2.1` / `4.3.x` and
+  schemastery `3.20.1` / `3.21.x`.
+- Tests: new `test/dsh03-compat.test.mjs` (legacy dispatcher routing and live
+  switch; installer over the 0.3 service/holder shape and teardown restore) and
+  legacy `createAgent` / `createFromData` / `resume` cases in
+  `test/factory-start.test.mjs`. Full suite: 56 pass / 0 fail.
+- README and DETAILS (all three languages) state DSH 0.3.x / 0.4.x support and
+  the 0.4.1 install command.
 
 ## 0.4.0
 

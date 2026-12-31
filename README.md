@@ -1,6 +1,6 @@
 # dsh-pi-agent
 
-**Версия / 版本 / Version: 0.4.0**
+**Версия / 版本 / Version: 0.4.1**
 
 **Русский** | [中文](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/README-zh.md) | [English](https://github.com/sozercaniekosmosa/dsh-pi-agent/blob/main/README-en.md)
 
@@ -29,7 +29,7 @@
 
 ### Установка
 
-Для работы нужны Node.js `^24.22.3 || >=26.13.1`, DSH 0.4.x (проверено на 0.4.0-rc.2 и 0.4.1-alpha.1) и сам **Pi coding agent** (CLI `pi`). Без установленного Pi сессии в режиме PI не запустятся.
+Для работы нужны Node.js `^24.22.3 || >=26.13.1`, DSH 0.3.x / 0.4.x (проверено на 0.3.0-rc.5, 0.4.0-rc.2 и 0.4.1-alpha.1) и сам **Pi coding agent** (CLI `pi`). Без установленного Pi сессии в режиме PI не запустятся.
 
 1. Установите Pi CLI глобально:
    ```bash
@@ -42,7 +42,7 @@
    Если `pi` не находится, добавьте в `PATH` папку, куда npm устанавливает глобальные пакеты, или укажите `piPath` в конфиге плагина.
 3. Установите плагин в DSH:
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.1
    ```
 
 После установки выберите **Режим PI** при создании сессии. Плагин автоматически применяет патч `dsh.bundle`.
@@ -70,7 +70,7 @@
 
 ### 安装
 
-运行需要 Node.js `^24.22.3 || >=26.13.1`、DSH 0.4.x（已在 0.4.0-rc.2 和 0.4.1-alpha.1 上验证），以及 **Pi coding agent** 本身（CLI `pi`）。没有安装 Pi 就无法启动 PI 模式会话。
+运行需要 Node.js `^24.22.3 || >=26.13.1`、DSH 0.3.x / 0.4.x（已在 0.3.0-rc.5、0.4.0-rc.2 和 0.4.1-alpha.1 上验证），以及 **Pi coding agent** 本身（CLI `pi`）。没有安装 Pi 就无法启动 PI 模式会话。
 
 1. 全局安装 Pi CLI：
    ```bash
@@ -83,7 +83,7 @@
    如果找不到 `pi`，请把 npm 全局可执行文件目录加入 `PATH`，或在插件配置中指定 `piPath`。
 3. 在 DSH 中安装插件：
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.1
    ```
 
 安装后，新建会话时选择 **PI 模式**。插件会自动应用 `dsh.bundle` 补丁。
@@ -111,7 +111,7 @@
 
 ### Install
 
-Requires Node.js `^24.22.3 || >=26.13.1`, DSH 0.4.x (verified on 0.4.0-rc.2 and 0.4.1-alpha.1), and the **Pi coding agent** itself (the `pi` CLI). PI Mode sessions cannot start without Pi installed.
+Requires Node.js `^24.22.3 || >=26.13.1`, DSH 0.3.x / 0.4.x (verified on 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1), and the **Pi coding agent** itself (the `pi` CLI). PI Mode sessions cannot start without Pi installed.
 
 1. Install the Pi CLI globally:
    ```bash
@@ -124,7 +124,7 @@ Requires Node.js `^24.22.3 || >=26.13.1`, DSH 0.4.x (verified on 0.4.0-rc.2 and 
    If `pi` is not found, add the npm global bin directory to `PATH` or set `piPath` in the plugin config.
 3. Install the plugin in DSH:
    ```bash
-   dsh plugin --profile <name> add dsh-pi-agent@0.4.0
+   dsh plugin --profile <name> add dsh-pi-agent@0.4.1
    ```
 
 After installing, pick **PI Mode** when creating a session. The plugin applies its `dsh.bundle` patch automatically.

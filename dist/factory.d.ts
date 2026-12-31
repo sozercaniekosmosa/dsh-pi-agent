@@ -12,6 +12,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { AgentFactory, AgentHandle, AgentStartRequest } from '@deepseek-ai/dsh-agent';
+import type { SessionData } from '@deepseek-ai/dsh-session-data';
+import type { LegacyAgentFactory, LegacyCreateAgentFromDataOptions, LegacyCreateAgentOptions, LegacyResumeAgentOptions } from './compat.ts';
 export interface PiFactoryOptions {
     /** Absolute path to the Pi executable (defaults to `pi` on PATH). */
     piPath?: string;
@@ -26,7 +28,7 @@ export interface PiFactoryOptions {
     /** Lifecycle trace sink (apply/start); omit to keep quiet. */
     trace?: (line: string) => void;
 }
-export declare class PiAgentFactory implements AgentFactory {
+export declare class PiAgentFactory implements AgentFactory, LegacyAgentFactory {
     private readonly options;
     private readonly registryCtx;
     private readonly live;
@@ -46,6 +48,17 @@ export declare class PiAgentFactory implements AgentFactory {
      */
     private startFromData;
     private startResume;
+    /**
+     * DSH 0.3 entry point: create an empty (or seeded/forked) session. Kept
+     * alongside 0.4 `start({ kind: 'create' })` so one package serves both
+     * DSH lines; its seed/fork fields are ignored only when the host does not
+     * send them.
+     */
+    createAgent(ownerCtx: Context, options: LegacyCreateAgentOptions): Promise<AgentHandle>;
+    /** DSH 0.3 entry point for caller-owned session data (create or restore). */
+    createFromData(ownerCtx: Context, data: SessionData, options: LegacyCreateAgentFromDataOptions): Promise<AgentHandle>;
+    /** DSH 0.3 entry point: reopen a persisted session for writing. */
+    resume(ownerCtx: Context, options: LegacyResumeAgentOptions): Promise<AgentHandle>;
     /** Release a writer acquired for a request that lost its cancellation race. */
     private closeAfterAbort;
     /** Refuse new work once the owning plugin context has begun unloading. */

@@ -19,10 +19,11 @@
 import { type Context } from '@deepseek-ai/cordis';
 import type { AgentFactory, AgentHandle, AgentStartRequest } from '@deepseek-ai/dsh-agent';
 import type { SessionId } from '@deepseek-ai/dsh-session';
+import type { CompatAgentFactory, LegacyAgentFactory, LegacyCreateAgentFromDataOptions, LegacyCreateAgentOptions, LegacyResumeAgentOptions } from './compat.ts';
 /** Read one optional Host service without a package-level type dependency. */
 export declare function getService(ctx: Context, name: string): unknown;
 /** The native AgentLoop factory surface the dispatcher patches. */
-type NativeFactory = AgentFactory;
+type NativeFactory = CompatAgentFactory;
 /**
  * Locate the native `agent-loop` factory.
  * @param ctx - Host context carrying the `agentLoop` service.
@@ -33,17 +34,25 @@ interface ModeDispatcherOptions {
     readonly host: Context;
     readonly piPresetId: string;
     readonly fallback: 'pi' | 'native';
-    readonly pi: AgentFactory;
-    readonly native: AgentFactory;
+    readonly pi: CompatAgentFactory;
+    readonly native: CompatAgentFactory;
     readonly trace?: (line: string) => void;
 }
-/** Route DSH 0.4 start requests to Pi or the native loop by session preset. */
-export declare class ModeAwareAgentFactory implements AgentFactory {
+/** Route DSH 0.3/0.4 create/resume requests to Pi or the native loop by session preset. */
+export declare class ModeAwareAgentFactory implements AgentFactory, LegacyAgentFactory {
     private readonly options;
     private readonly records;
     private readonly switches;
+    private readonly hostApi;
     constructor(options: ModeDispatcherOptions);
     start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle>;
+    /** DSH 0.3 entry point: create a fresh/seeded agent. */
+    createAgent(ownerCtx: Context, options: LegacyCreateAgentOptions): Promise<AgentHandle>;
+    /** DSH 0.3 entry point: route caller-owned session data by its durable preset. */
+    createFromData(ownerCtx: Context, data: Parameters<LegacyAgentFactory['createFromData']>[1], options: LegacyCreateAgentFromDataOptions): Promise<AgentHandle>;
+    /** DSH 0.3 entry point: resume a persisted session, joining a live switch. */
+    resume(ownerCtx: Context, options: LegacyResumeAgentOptions): Promise<AgentHandle>;
+    private resumeTracked;
     /** Keep one live Agent per session and wrap its disposer so stale records cannot leak. */
     private track;
     /**
@@ -73,14 +82,15 @@ export declare class ModeAwareAgentFactory implements AgentFactory {
     private factoryFor;
 }
 /**
- * Patch the native loop factory's single 0.4 `start` entry point so every
- * request first consults the dispatcher. The registration remains untouched,
+ * Patch the native loop factory's entry points so every request first consults
+ * the dispatcher. 0.4 exposes a single `start`; 0.3 exposes
+ * createAgent/resume/createFromData. The registration remains untouched,
  * which keeps the hot swap reversible and native factory ownership intact.
  */
 export declare function installModeDispatcher(ctx: Context, options: {
     readonly piPresetId: string;
     readonly fallback: 'pi' | 'native';
-    readonly pi: AgentFactory;
+    readonly pi: CompatAgentFactory;
     readonly trace?: (line: string) => void;
 }): ModeAwareAgentFactory;
 /**
